@@ -13,6 +13,7 @@ import top.ghhccghk.yadea.auth.AuthController
 import top.ghhccghk.yadea.auth.AuthUser
 import top.ghhccghk.yadea.carsetting.CarSettingsController
 import top.ghhccghk.yadea.carsetting.CustomSoundController
+import top.ghhccghk.yadea.instrumentskin.InstrumentCatalogGateway
 import top.ghhccghk.yadea.ota.OtaController
 import top.ghhccghk.yadea.vehicle.TtpInfo
 import top.ghhccghk.yadea.vehicle.VehicleInfoFormatter
@@ -72,6 +73,7 @@ internal fun VehicleHubScreen(
     authController: AuthController,
     carSettingsController: CarSettingsController,
     customSoundController: CustomSoundController? = null,
+    instrumentCatalogGateway: InstrumentCatalogGateway? = null,
     otaController: OtaController,
     vehicleControlController: VehicleControlController,
     instrumentThemeController: InstrumentThemeController,
@@ -172,6 +174,9 @@ internal fun VehicleHubScreen(
                     passwordController = vehiclePasswordController,
                     onOpenLostMode = { onSectionChange(VehicleSection.Diagnostics) },
                     customSoundController = customSoundController,
+                    instrumentCatalogGateway = instrumentCatalogGateway,
+                    instrumentCatalogProfile = profile,
+                    instrumentCatalogSession = currentUser?.token.orEmpty(),
                 )
                 VehicleSection.Instrument -> InstrumentThemeScreen(
                     controller = instrumentThemeController,

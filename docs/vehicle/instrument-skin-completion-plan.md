@@ -17,11 +17,17 @@
 4. 防止并发选图、迟到选图回调、取消后继续连接和后台生成覆盖新状态；生成器只读取当前预设需要的图片，并确保失败与取消时释放位图。
 5. 保持现有壁纸及皮肤传输协议、包格式、姿态表和仪表确认语义；复用 App 语义控件兼容两套 UI。
 
+## 2026-11-22 进展
+
+- 本地选图改为整行操作：导入或更换小圈图、背景图和壁纸图。Android/Desktop 复用既有系统选图器。生成、预览和上传仍各自独立。
+- 云端目录已接入已有 Android 车辆设置网关。仅在已登录、车型明确、当前 VIN 的云端配置下发 `special:meter_wallpaper_skin` 时可打开。无写权限时也只允许浏览。关闭页面、切换车辆或账号后丢弃目录状态，不在本地仪表页预先请求。
+- `WallpaperSkinListFragment.v → d32.s → s4.p` 证实 `theme/queryAppPage` 是 GET；`f84.a` 加 `_gateway=True`，`le` / `tb0` 用签名参数替换业务查询参数。请求含 `vin`、`modelNo`、`type`（壁纸 1、皮肤 2）、`size=10`、`current`（从 1 开始）、`experimental=1`，均为字符串。响应由 `CommonPageBean.records`、`hasNext` 驱动分页，`ThemeWallEntity.surfaceUrl` 和 `detailUrlList` 只用于预览。
+
 ## 后续云端阶段
 
-1. 沿 `WallpaperSkinListFragment → RouterCenter.h1 → 详情页` 补齐 `ThemeWallEntity` 字段、分页/签名/权限，以及下载资源的真实包格式。
-2. 对照原厂 smali 核实选择、下载、应用、恢复默认与结果回读；按 VIN 和资源事务隔离状态。
-3. 只有上述契约完整后，才将云端授权的 `special:meter_wallpaper_skin` 动态入口连接到云端管理页面。不得新增猜测命令。
+1. **下载安装包。** `WallpaperUploadActivity.downloadFile → WallpaperViewModel.M` 区分 `resourceUrl` 和预览图；`WallpaperViewModel` 对下载文件计算 MD5，与 `downloadHash` 核对。先实现有大小上限、可取消的二进制下载，按账号、VIN、资源 ID 绑定下载事务，损坏或切车时丢弃文件。MD5 通过仅代表下载校验通过，不代表兼容或已经应用。
+2. **应用与回执。** `WallpaperSettingManager` 调用 `WifiSkinConnectHelper`、`WallPaperSendManager`；需核对下载文件的实际包结构、资源分支、仪表 BLE/开机/P 档检查、设备身份、传输和最终应用回执。拿到相符的包和回执证据后再开放写入口；不把下载文件直接送进现有本地 800×480 皮肤协议。
+3. **恢复默认。** `WallpaperSkinActivity$setWallpaperSkinDefault$1` 引用 `COMMAND_CUSTOM_WALLPAPER_SETTING` 和 `COMMAND_CUSTOM_SKIN_SETTING`。待命令参数、帧格式、权限和回执关联都确认后再接入，未知回执时不显示已恢复。
 
 ## 验证边界
 

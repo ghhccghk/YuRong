@@ -2,6 +2,11 @@ package top.ghhccghk.yadea.carsetting
 
 import top.ghhccghk.yadea.auth.Crypto
 import top.ghhccghk.yadea.auth.GatewaySigner
+import top.ghhccghk.yadea.instrumentskin.INSTRUMENT_CATALOG_SETTING_ID
+import top.ghhccghk.yadea.instrumentskin.InstrumentCatalogGateway
+import top.ghhccghk.yadea.instrumentskin.InstrumentCatalogPage
+import top.ghhccghk.yadea.instrumentskin.InstrumentCatalogType
+import top.ghhccghk.yadea.instrumentskin.parseInstrumentCatalogPage
 import top.ghhccghk.yadea.network.GatewayClientInfo
 import top.ghhccghk.yadea.network.GatewayRequestHeaders
 import top.ghhccghk.yadea.network.HttpRequest
@@ -345,13 +350,38 @@ class YadeaCarSettingsGateway(
     private val clientInfoProvider: () -> GatewayClientInfo = { GatewayClientInfo() },
     private val timestampProvider: () -> Long,
     private val baseUrl: String = DEFAULT_BASE_URL,
-) : CarSettingsGateway, CustomSoundGateway {
+) : CarSettingsGateway, CustomSoundGateway, InstrumentCatalogGateway {
+
+    override suspend fun loadInstrumentCatalog(
+        vin: String,
+        modelNo: String,
+        type: InstrumentCatalogType,
+        page: Int,
+    ): InstrumentCatalogPage? {
+        val token = tokenProvider().trim()
+        if (vin.isBlank() || modelNo.isBlank() || token.isBlank() || page < 1) return null
+        // WallpaperSkinListFragment.v -> GetRequest -> s4.p -> CommonParamsInterceptor.
+        val plain = signedSettingsGet(
+            path = "theme/queryAppPage",
+            fields = mapOf(
+                "vin" to vin.trim(),
+                "modelNo" to modelNo.trim(),
+                "type" to type.wireValue,
+                "size" to "10",
+                "current" to page.toString(),
+                "experimental" to "1",
+            ),
+            token = token,
+        ) ?: return null
+        if (tokenProvider().trim() != token) return null
+        return parseInstrumentCatalogPage(plain, type)
+    }
 
     override suspend fun loadHeatedSeatTasks(vin: String): List<HeatedSeatTask>? {
         val normalizedVin = vin.trim()
         val token = tokenProvider().trim()
         if (normalizedVin.isBlank() || token.isBlank()) return null
-        val plain = heatedSeatGet("vehicle-base/seat-heating-job/list", mapOf("vin" to normalizedVin), token)
+        val plain = signedSettingsGet("vehicle-base/seat-heating-job/list", mapOf("vin" to normalizedVin), token)
             ?: return null
         if (JsonSupport.boolean(plain, "success") != true) return null
         if (!Regex("\\\"data\\\"\\s*:\\s*\\[").containsMatchIn(plain)) return null
@@ -393,11 +423,11 @@ class YadeaCarSettingsGateway(
             put("id", normalizedId)
             if (status != null) put("status", status.toString())
         }
-        val plain = heatedSeatGet(path, fields, token) ?: return false
+        val plain = signedSettingsGet(path, fields, token) ?: return false
         return JsonSupport.boolean(plain, "success") == true && JsonSupport.boolean(plain, "data") != false
     }
 
-    private suspend fun heatedSeatGet(path: String, fields: Map<String, String>, token: String): String? {
+    private suspend fun signedSettingsGet(path: String, fields: Map<String, String>, token: String): String? {
         val signed = GatewaySigner.formBody(sortedJson(fields + ("_gateway" to "True")), timestampProvider())
         val response = transport.execute(HttpRequest(
             method = "GET",
@@ -405,7 +435,9 @@ class YadeaCarSettingsGateway(
             headers = GatewayRequestHeaders.build(clientInfoProvider(), deviceIdProvider(), token),
         )) ?: return null
         if (response.status !in 200..299) return null
-        val decoded = Crypto.urlDecode(response.body.trim())
+        val body = response.body.trim()
+        if (body.startsWith('{')) return body
+        val decoded = Crypto.urlDecode(body)
         return Crypto.aesEcbPkcs5Decrypt(GatewaySigner.AES_KEY, decoded) ?: decoded
     }
 
@@ -2210,7 +2242,7 @@ object CloudCarSettingMapper {
         "91", "95",
     )
     private val SPECIAL_IDS = setOf(
-        "special:meter_wallpaper_skin",
+        INSTRUMENT_CATALOG_SETTING_ID,
         "special:meter_gauge_sync",
         "special:footer_intelligence",
         "special:footer_lab",

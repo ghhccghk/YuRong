@@ -5,16 +5,43 @@ internal object JsonSupport {
 
     /** Read one root-object scalar without searching nested metadata or truncating numbers. */
     fun topLevelScalarText(json: String, key: String): String? {
-        fun stringEnd(start: Int): Int? {
-            var escaped = false
-            for (i in start + 1 until json.length) {
-                val c = json[i]
-                if (escaped) escaped = false
-                else if (c == '\\') escaped = true
-                else if (c == '"') return i + 1
-            }
-            return null
+        val literal = topLevelValue(json, key) ?: return null
+        return when {
+            literal.startsWith('"') -> unescape(literal.substring(1, literal.length - 1))
+            literal == "true" || literal == "false" -> literal
+            Regex("-?(0|[1-9][0-9]*)(\\.[0-9]+)?([eE][+-]?[0-9]+)?").matches(literal) -> literal
+            else -> null
         }
+    }
+
+    fun topLevelObject(json: String, key: String): String? =
+        topLevelValue(json, key)?.takeIf { it.startsWith('{') }
+
+    fun topLevelArray(json: String, key: String): List<String>? {
+        val array = topLevelValue(json, key)?.takeIf { it.startsWith('[') } ?: return null
+        val values = mutableListOf<String>()
+        var i = 1
+        while (array[i].isWhitespace()) i++
+        if (array[i] == ']') return values
+        while (i < array.lastIndex) {
+            val end = valueEnd(array, i) ?: return null
+            values += array.substring(i, end).trim()
+            i = end
+            while (array.getOrNull(i)?.isWhitespace() == true) i++
+            when (array.getOrNull(i++)) {
+                ']' -> return values
+                ',' -> while (array.getOrNull(i)?.isWhitespace() == true) i++
+                else -> return null
+            }
+        }
+        return null
+    }
+
+    fun decodeStringLiteral(literal: String): String? =
+        literal.takeIf { it.startsWith('"') && stringEnd(it, 0) == it.length }
+            ?.let { unescape(it.substring(1, it.length - 1)) }
+
+    private fun topLevelValue(json: String, key: String): String? {
         var i = 0
         fun skipWhitespace() { while (i < json.length && json[i].isWhitespace()) i++ }
         skipWhitespace()
@@ -22,33 +49,44 @@ internal object JsonSupport {
         while (i < json.length) {
             skipWhitespace()
             if (json.getOrNull(i) != '"') return null
-            val keyEnd = stringEnd(i) ?: return null
+            val keyEnd = stringEnd(json, i) ?: return null
             val currentKey = unescape(json.substring(i + 1, keyEnd - 1))
             i = keyEnd
             skipWhitespace()
             if (json.getOrNull(i++) != ':') return null
             skipWhitespace()
             val start = i
-            when (json.getOrNull(i)) {
-                '"' -> i = stringEnd(i) ?: return null
-                '{' -> i += (readBalanced(json, i, '{', '}') ?: return null).length
-                '[' -> i += (readBalanced(json, i, '[', ']') ?: return null).length
-                else -> while (i < json.length && json[i] != ',' && json[i] != '}') i++
-            }
+            i = valueEnd(json, i) ?: return null
             val literal = json.substring(start, i).trim()
             skipWhitespace()
             if (json.getOrNull(i) != ',' && json.getOrNull(i) != '}') return null
-            if (currentKey == key) {
-                return when {
-                    literal.startsWith('"') -> unescape(literal.substring(1, literal.length - 1))
-                    literal == "true" || literal == "false" -> literal
-                    Regex("-?(0|[1-9][0-9]*)(\\.[0-9]+)?([eE][+-]?[0-9]+)?").matches(literal) -> literal
-                    else -> null
-                }
-            }
+            if (currentKey == key) return literal
             if (json[i++] == '}') return null
         }
         return null
+    }
+
+    private fun stringEnd(json: String, start: Int): Int? {
+        var escaped = false
+        for (i in start + 1 until json.length) {
+            val c = json[i]
+            if (escaped) escaped = false
+            else if (c == '\\') escaped = true
+            else if (c == '"') return i + 1
+        }
+        return null
+    }
+
+    private fun valueEnd(json: String, start: Int): Int? = when (json.getOrNull(start)) {
+        '"' -> stringEnd(json, start)
+        '{' -> readBalanced(json, start, '{', '}')?.let { start + it.length }
+        '[' -> readBalanced(json, start, '[', ']')?.let { start + it.length }
+        null, ',', '}', ']' -> null
+        else -> {
+            var i = start
+            while (i < json.length && json[i] !in ",]}") i++
+            i
+        }
     }
 
     fun objectField(json: String, key: String): String? {

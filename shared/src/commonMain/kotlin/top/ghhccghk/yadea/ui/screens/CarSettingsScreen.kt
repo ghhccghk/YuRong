@@ -62,6 +62,9 @@ import top.ghhccghk.yadea.vehicle.PasswordFlow
 import top.ghhccghk.yadea.vehicle.PasswordMessageTone
 import top.ghhccghk.yadea.vehicle.PasswordWriteState
 import top.ghhccghk.yadea.vehicle.VehiclePasswordController
+import top.ghhccghk.yadea.vehicle.VehicleProfile
+import top.ghhccghk.yadea.instrumentskin.INSTRUMENT_CATALOG_SETTING_ID
+import top.ghhccghk.yadea.instrumentskin.InstrumentCatalogGateway
 import top.ghhccghk.yadea.vehicle.sanitizeContactNameInput
 
 /** 车辆设置页。业务状态由 [CarSettingsController] 提供，页面只负责语义渲染。 */
@@ -76,6 +79,9 @@ fun CarSettingsScreen(
     passwordController: VehiclePasswordController? = null,
     onOpenLostMode: (() -> Unit)? = null,
     customSoundController: CustomSoundController? = null,
+    instrumentCatalogGateway: InstrumentCatalogGateway? = null,
+    instrumentCatalogProfile: VehicleProfile? = null,
+    instrumentCatalogSession: String = "",
     modifier: Modifier = Modifier,
 ) {
     val state by controller.state.collectAsState()
@@ -85,6 +91,18 @@ fun CarSettingsScreen(
     val scope = rememberCoroutineScope()
     val dimensions = AppDesign.dimensions
     val uiResetKey = carSettingsUiSessionKey(controller, state)
+    val catalogVin = instrumentCatalogProfile?.vin.orEmpty()
+    val catalogModel = instrumentCatalogProfile?.modelNo.orEmpty()
+    val catalogUnavailable = when {
+        instrumentCatalogGateway == null -> "当前平台未接入云端目录"
+        instrumentCatalogSession.isBlank() -> "请先登录"
+        catalogVin.isBlank() || catalogModel.isBlank() -> "缺少车辆或车型资料"
+        !state.loadedFromCloud || state.loading || state.vin != catalogVin -> "等待当前车辆配置"
+        else -> null
+    }
+    var showInstrumentCatalog by remember(
+        uiResetKey, instrumentCatalogGateway, instrumentCatalogSession, catalogVin, catalogModel, catalogUnavailable,
+    ) { mutableStateOf(false) }
     val settingScope = key(uiResetKey) { rememberCoroutineScope() }
     var confirmDisable by remember(uiResetKey) { mutableStateOf<CarSettingItem?>(null) }
     var confirmLocationClose by remember(uiResetKey) { mutableStateOf<CarSettingItem?>(null) }
@@ -395,6 +413,15 @@ fun CarSettingsScreen(
                         }
                         .sortedWith(compareBy({ it.sort }, { it.title }))
                         .forEach { item ->
+                        if (item.configId == INSTRUMENT_CATALOG_SETTING_ID) {
+                            AppActionPreference(
+                                title = item.title,
+                                summary = catalogUnavailable ?: "浏览云端仪表壁纸和皮肤",
+                                enabled = catalogUnavailable == null,
+                                onClick = { showInstrumentCatalog = true },
+                            )
+                            return@forEach
+                        }
                         CarSettingRow(
                             item = item,
                             valueState = state.valueState(item.id),
@@ -645,6 +672,17 @@ fun CarSettingsScreen(
         },
         onDismissRequest = { confirmBraceDependency = null },
     )
+
+    if (showInstrumentCatalog && instrumentCatalogGateway != null && catalogUnavailable == null &&
+        state.items.any { it.configId == INSTRUMENT_CATALOG_SETTING_ID }
+    ) {
+        InstrumentCatalogSheet(
+            gateway = instrumentCatalogGateway,
+            vin = catalogVin,
+            modelNo = catalogModel,
+            onDismiss = { showInstrumentCatalog = false },
+        )
+    }
 
     val sliderTarget = detailItem?.id?.let { id ->
         (state.items + state.missingCloudItems).firstOrNull { it.id == id && it.kind is CarSettingKind.Slider }

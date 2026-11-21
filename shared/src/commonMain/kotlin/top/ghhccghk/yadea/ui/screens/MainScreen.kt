@@ -41,6 +41,7 @@ import top.ghhccghk.yadea.carsetting.CloudCarSettingWriter
 import top.ghhccghk.yadea.carsetting.VehicleSettingCommandSink
 import top.ghhccghk.yadea.carsetting.CarSettingsController
 import top.ghhccghk.yadea.carsetting.CustomSoundController
+import top.ghhccghk.yadea.instrumentskin.InstrumentCatalogGateway
 import top.ghhccghk.yadea.carsetting.CustomSoundGateway
 import top.ghhccghk.yadea.instrumentskin.InstrumentImagePicker
 import top.ghhccghk.yadea.mirror.FrameSourceFactory
@@ -535,6 +536,7 @@ fun MainScreen(
             authController = authController,
             carSettingsController = carSettingsController,
             customSoundController = customSoundController,
+            instrumentCatalogGateway = carSettingsGateway as? InstrumentCatalogGateway,
             otaController = otaController,
             vehicleControlController = vehicleControlController,
             vehicleConnectionPreferences = vehicleConnectionPreferences,
@@ -600,6 +602,7 @@ private fun MainScreenContent(
     authController: AuthController,
     carSettingsController: CarSettingsController,
     customSoundController: CustomSoundController?,
+    instrumentCatalogGateway: InstrumentCatalogGateway?,
     otaController: OtaController,
     vehicleControlController: VehicleControlController,
     vehicleConnectionPreferences: top.ghhccghk.yadea.settings.VehicleConnectionPreferences,
@@ -731,6 +734,7 @@ private fun MainScreenContent(
             authController = authController,
             carSettingsController = carSettingsController,
             customSoundController = customSoundController,
+            instrumentCatalogGateway = instrumentCatalogGateway,
             otaController = otaController,
             vehicleControlController = vehicleControlController,
             vehicleConnectionPreferences = vehicleConnectionPreferences,
@@ -845,6 +849,7 @@ private fun MainDestinationContent(
     authController: AuthController,
     carSettingsController: CarSettingsController,
     customSoundController: CustomSoundController?,
+    instrumentCatalogGateway: InstrumentCatalogGateway?,
     otaController: OtaController,
     vehicleControlController: VehicleControlController,
     vehicleConnectionPreferences: top.ghhccghk.yadea.settings.VehicleConnectionPreferences,
@@ -895,6 +900,7 @@ private fun MainDestinationContent(
                 authController = authController,
                 carSettingsController = carSettingsController,
                 customSoundController = customSoundController,
+                instrumentCatalogGateway = instrumentCatalogGateway,
                 otaController = otaController,
                 vehicleControlController = vehicleControlController,
                 instrumentThemeController = viewModel.instrumentTheme,
