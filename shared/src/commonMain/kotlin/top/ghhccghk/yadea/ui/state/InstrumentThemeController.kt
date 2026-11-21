@@ -5,13 +5,19 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.concurrent.Volatile
 import top.ghhccghk.yadea.instrumentskin.InstrumentImagePicker
+import top.ghhccghk.yadea.instrumentskin.InstrumentSkinDraft
 import top.ghhccghk.yadea.instrumentskin.InstrumentSkinGenerator
 import top.ghhccghk.yadea.instrumentskin.InstrumentSkinPreset
 import top.ghhccghk.yadea.instrumentskin.InstrumentTransferSession
@@ -23,6 +29,7 @@ import top.ghhccghk.yadea.toEpochMillis
 
 enum class InstrumentThemeOperation {
     Wallpaper,
+    GenerateSkin,
     Skin,
 }
 
@@ -32,12 +39,21 @@ data class InstrumentThemeState(
     val portraitSource: String? = null,
     val backgroundSource: String? = null,
     val preset: InstrumentSkinPreset = InstrumentSkinPreset.PortraitOnly,
+    val generatedSkin: InstrumentSkinDraft? = null,
+    val selectingImage: String? = null,
     val operation: InstrumentThemeOperation? = null,
     val progress: Float? = null,
     val status: String = "待命",
     val error: String? = null,
 ) {
     val busy: Boolean get() = operation != null
+    val canEdit: Boolean get() = !busy && selectingImage == null
+    val skinSourcesReady: Boolean get() = when (preset) {
+        InstrumentSkinPreset.PortraitOnly -> !portraitSource.isNullOrBlank()
+        InstrumentSkinPreset.BackgroundOnly -> !backgroundSource.isNullOrBlank()
+        InstrumentSkinPreset.PortraitAndBackground ->
+            !portraitSource.isNullOrBlank() && !backgroundSource.isNullOrBlank()
+    }
 }
 
 /**
@@ -59,24 +75,29 @@ class InstrumentThemeController(
 
     @Volatile
     private var activeTcp: TcpTransport? = null
+    @Volatile
     private var activeJob: Job? = null
     private var targetWasEdited = false
+    @Volatile
+    private var closed = false
+    private var imageRequestId = 0L
 
     fun updateTargetHost(value: String) {
-        if (_state.value.busy) return
+        if (closed || !_state.value.canEdit) return
         targetWasEdited = true
         update { copy(targetHost = value, error = null) }
     }
 
     fun suggestTargetHost(value: String) {
         val host = value.trim()
-        if (host.isBlank() || targetWasEdited || _state.value.busy) return
+        if (closed || host.isBlank() || targetWasEdited) return
+        if (_state.value.operation in listOf(InstrumentThemeOperation.Wallpaper, InstrumentThemeOperation.Skin)) return
         update { copy(targetHost = host) }
     }
 
     fun selectPreset(preset: InstrumentSkinPreset) {
-        if (_state.value.busy) return
-        update { copy(preset = preset, error = null) }
+        if (closed || !_state.value.canEdit || _state.value.preset == preset) return
+        update { copy(preset = preset, generatedSkin = null, status = "预设已更改，请重新生成皮肤", error = null) }
     }
 
     fun chooseWallpaper() = chooseImage("壁纸") { source ->
@@ -84,14 +105,21 @@ class InstrumentThemeController(
     }
 
     fun choosePortrait() = chooseImage("小圈图片") { source ->
-        copy(portraitSource = source)
+        copy(
+            portraitSource = source,
+            generatedSkin = if (preset == InstrumentSkinPreset.BackgroundOnly) generatedSkin else null,
+        )
     }
 
     fun chooseBackground() = chooseImage("背景图片") { source ->
-        copy(backgroundSource = source)
+        copy(
+            backgroundSource = source,
+            generatedSkin = if (preset == InstrumentSkinPreset.PortraitOnly) generatedSkin else null,
+        )
     }
 
     fun startWallpaper() {
+        if (closed || !_state.value.canEdit) return
         val source = _state.value.wallpaperSource
         if (source.isNullOrBlank()) {
             update { copy(error = "请先选择壁纸图片") }
@@ -99,22 +127,25 @@ class InstrumentThemeController(
         }
         launchTask(InstrumentThemeOperation.Wallpaper, "开始设置仪表壁纸") {
             val tcp = openTarget()
-            val session = createSession(tcp)
-            session.uploadWallpaper { display ->
-                update {
-                    copy(status = "正在按 ${display.width}×${display.height} 转换壁纸")
+            coroutineScope {
+                val session = createSession(tcp, this)
+                session.uploadWallpaper { display ->
+                    update {
+                        copy(status = "正在按 ${display.width}×${display.height} 转换壁纸")
+                    }
+                    prepareInstrumentWallpaper(
+                        source = source,
+                        width = display.width,
+                        height = display.height,
+                        format = display.format,
+                    ) ?: error("壁纸图片读取或转换失败")
                 }
-                prepareInstrumentWallpaper(
-                    source = source,
-                    width = display.width,
-                    height = display.height,
-                    format = display.format,
-                ) ?: error("壁纸图片读取或转换失败")
             }
         }
     }
 
-    fun startSkin() {
+    fun generateSkin() {
+        if (closed || !_state.value.canEdit) return
         val current = _state.value
         val preset = current.preset
         if (preset != InstrumentSkinPreset.BackgroundOnly && current.portraitSource.isNullOrBlank()) {
@@ -128,72 +159,108 @@ class InstrumentThemeController(
         val portrait = current.portraitSource
         val background = current.backgroundSource
 
-        launchTask(InstrumentThemeOperation.Skin, "开始生成并设置仪表皮肤") {
-            val reference = loadInstrumentSkinReferencePack()
-                ?: error("皮肤参考包不可用")
-            update { copy(status = "正在准备参考皮肤", progress = 0.02f) }
-            val pack = withContext(Dispatchers.Default) {
-                skinGenerator.generate(
+        launchTask(InstrumentThemeOperation.GenerateSkin, "正在离线生成仪表皮肤", requiresTarget = false) {
+            val draft = withContext(Dispatchers.Default) {
+                val reference = loadInstrumentSkinReferencePack()
+                    ?: error("皮肤参考包不可用")
+                update { copy(status = "正在准备参考皮肤", progress = 0f) }
+                val pack = skinGenerator.generate(
                     referencePack = reference,
                     preset = preset,
                     portraitSource = portrait,
                     backgroundSource = background,
                     onStatus = { message ->
-                        update { copy(status = message, progress = 0.35f) }
+                        update { copy(status = message) }
                     },
                     cancelled = { activeJob?.isActive != true },
+                    onProgress = { value -> update { copy(progress = value) } },
                 )
+                ensureActive()
+                InstrumentSkinDraft.fromPack(preset, pack)
             }
             update {
                 copy(
-                    status = "皮肤包已生成（${pack.size} 字节），正在连接仪表",
-                    progress = 0.5f,
+                    generatedSkin = draft,
+                    status = "皮肤已生成并校验（${draft.byteCount} 字节），可预览或上传",
+                    progress = 1f,
                 )
             }
+        }
+    }
 
+    fun uploadGeneratedSkin() {
+        if (closed || !_state.value.canEdit) return
+        val draft = _state.value.generatedSkin
+        if (draft == null) {
+            update { copy(error = "请先生成并预览皮肤") }
+            return
+        }
+        launchTask(InstrumentThemeOperation.Skin, "正在上传已生成的皮肤") {
             val tcp = openTarget()
-            val session = createSession(tcp, progressStart = 0.5f, progressScale = 0.5f)
-            session.uploadSkin(pack)
+            coroutineScope {
+                createSession(tcp, this).uploadSkin(draft.uploadBytes())
+            }
         }
     }
 
     fun cancelCurrent() {
-        activeTcp?.close()
+        if (!_state.value.busy) return
+        update { copy(status = "正在停止仪表任务…") }
         activeJob?.cancel()
+        runCatching { activeTcp?.close() }
     }
 
     fun close() {
-        activeTcp?.close()
-        activeTcp = null
+        closed = true
+        imageRequestId++
         activeJob?.cancel()
-        activeJob = null
+        runCatching { activeTcp?.close() }
+        _state.update { it.copy(operation = null, selectingImage = null, generatedSkin = null, progress = null) }
     }
 
     private fun chooseImage(label: String, updateSource: InstrumentThemeState.(String) -> InstrumentThemeState) {
-        if (_state.value.busy) return
+        if (closed || !_state.value.canEdit) return
         val picker = imagePicker
         if (picker == null || !picker.canPick) {
             update { copy(error = "当前平台未提供图片选择器") }
             return
         }
-        picker.pick { result ->
-            if (result.isNullOrBlank()) {
-                update { copy(status = "已取消选择$label") }
-            } else {
-                update { updateSource(result).copy(status = "已选择$label", error = null) }
+        val requestId = ++imageRequestId
+        update { copy(selectingImage = label, error = null) }
+        try {
+            picker.pick { result ->
+                scope.launch {
+                    if (closed || imageRequestId != requestId) return@launch
+                    imageRequestId++
+                    if (result.isNullOrBlank()) {
+                        update { copy(selectingImage = null, status = "已取消选择$label") }
+                    } else {
+                        update { updateSource(result).copy(selectingImage = null, status = "已选择$label", error = null) }
+                    }
+                }
             }
+        } catch (error: Exception) {
+            imageRequestId++
+            update { copy(selectingImage = null, error = error.message ?: "无法打开图片选择器") }
         }
     }
 
     private fun launchTask(
         operation: InstrumentThemeOperation,
         initialStatus: String,
+        requiresTarget: Boolean = true,
         block: suspend () -> Unit,
     ) {
-        if (_state.value.busy) return
-        interactionGuard()?.let { reason ->
-            update { copy(error = reason, status = "仪表任务未开始") }
-            return
+        if (closed || !_state.value.canEdit || !scope.isActive) return
+        if (requiresTarget) {
+            interactionGuard()?.let { reason ->
+                update { copy(error = reason, status = "仪表任务未开始") }
+                return
+            }
+            if (_state.value.targetHost.isBlank()) {
+                update { copy(error = "仪表 IP 不能为空", status = "仪表任务未开始") }
+                return
+            }
         }
         update {
             copy(
@@ -208,26 +275,39 @@ class InstrumentThemeController(
                 block()
             } catch (cancelled: CancellationException) {
                 update { copy(status = "仪表任务已停止", progress = null) }
+                throw cancelled
             } catch (error: Throwable) {
                 update {
-                    copy(
+                    if (!isActive) copy(status = "仪表任务已停止", error = null, progress = null) else copy(
                         status = "仪表任务失败",
                         error = error.message?.takeIf { it.isNotBlank() } ?: "未知错误",
                         progress = null,
                     )
                 }
-            } finally {
-                activeTcp?.close()
-                activeTcp = null
-                activeJob = null
-                update { copy(operation = null, progress = null) }
             }
         }
         activeJob = job
+        // 任务在首次调度前就被取消时，协程体的 finally 不会执行。
+        job.invokeOnCompletion { cause ->
+            if (activeJob === job) {
+                runCatching { activeTcp?.close() }
+                activeTcp = null
+                activeJob = null
+                update {
+                    copy(
+                        operation = null,
+                        progress = null,
+                        status = if (cause is CancellationException) "仪表任务已停止" else status,
+                        error = if (cause is CancellationException) null else error,
+                    )
+                }
+            }
+        }
         job.start()
     }
 
     private suspend fun openTarget(): TcpTransport {
+        currentCoroutineContext().ensureActive()
         val host = _state.value.targetHost.trim()
         require(host.isNotBlank()) { "仪表 IP 不能为空" }
         val tcp = tcpFactory()
@@ -245,18 +325,17 @@ class InstrumentThemeController(
 
     private fun createSession(
         tcp: TcpTransport,
-        progressStart: Float = 0f,
-        progressScale: Float = 1f,
+        sessionScope: CoroutineScope,
     ): InstrumentTransferSession = InstrumentTransferSession(
         tcp = tcp,
-        scope = scope,
+        scope = sessionScope,
         timestampMillis = { getCurrentTime().toEpochMillis() },
         currentTime = ::getCurrentTime,
         onStatus = { message -> update { copy(status = message) } },
         onProgress = { progress ->
             progress?.let {
                 update {
-                    copy(progress = (progressStart + it.coerceIn(0f, 1f) * progressScale).coerceIn(0f, 1f))
+                    copy(progress = it.coerceIn(0f, 1f))
                 }
             }
         },
@@ -264,7 +343,7 @@ class InstrumentThemeController(
     )
 
     private fun update(transform: InstrumentThemeState.() -> InstrumentThemeState) {
-        _state.value = _state.value.transform()
+        _state.update { if (closed) it else it.transform() }
     }
 
     private companion object {

@@ -22,7 +22,7 @@ fun InstrumentThemeScreen(
     val state by controller.state.collectAsState()
     val dimensions = AppDesign.dimensions
     val pickerAvailable = controller.canPickImages
-    val controlsEnabled = pickerAvailable && !state.busy
+    val controlsEnabled = pickerAvailable && state.canEdit
 
     LazyColumn(
         modifier = modifier.fillMaxWidth(),
@@ -44,6 +44,11 @@ fun InstrumentThemeScreen(
                     title = "当前平台暂不支持图片管线",
                     message = "Android 与 Desktop 提供图片选择、重绘和上传；其他平台会明确禁用本页操作。",
                 )
+            }
+        }
+        state.selectingImage?.let { label ->
+            item {
+                AppTip(kind = AppTipKind.Info, title = "正在选择$label", message = "请选择图片或关闭系统图片选择器。")
             }
         }
         item {
@@ -142,19 +147,56 @@ fun InstrumentThemeScreen(
                             onPick = controller::chooseBackground,
                         )
                     }
-                    AppButton(
-                        onClick = controller::startSkin,
-                        enabled = controlsEnabled && skinSourcesReady(state),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        AppText("生成并设置皮肤", style = AppDesign.typography.button)
-                    }
                     AppText(
-                        text = "皮肤会按原 App 的 20 帧姿态表重绘，固定用于 800×480 仪表；" +
-                            "生成包最大 332496 字节。",
+                        text = when (state.preset) {
+                            InstrumentSkinPreset.PortraitOnly -> "保留参考背景，替换圆形图片；图片按圆形区域居中裁切。"
+                            InstrumentSkinPreset.BackgroundOnly -> "替换全屏背景并保留圆形描边，原小圈内容不会保留。"
+                            InstrumentSkinPreset.PortraitAndBackground -> "同时替换背景与圆形图片，两张图片分别居中裁切。"
+                        },
                         style = AppDesign.typography.summary,
                         color = AppDesign.colors.onSurfaceVariant,
                     )
+                    AppOutlinedButton(
+                        onClick = controller::generateSkin,
+                        enabled = controlsEnabled && state.skinSourcesReady,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        AppText(if (state.generatedSkin == null) "生成预览" else "重新生成预览", style = AppDesign.typography.button)
+                    }
+                    AppText(
+                        text = "生成预览无需连接仪表。皮肤固定用于 800×480 仪表，最多 332496 字节；" +
+                            "请先检查实际资源帧，再连接仪表 Wi-Fi 上传。",
+                        style = AppDesign.typography.summary,
+                        color = AppDesign.colors.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+        state.generatedSkin?.let { draft ->
+            item {
+                AppSection(title = "皮肤预览与上传") {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(
+                            horizontal = dimensions.itemHorizontalPadding,
+                            vertical = dimensions.itemVerticalPadding,
+                        ),
+                        verticalArrangement = Arrangement.spacedBy(dimensions.compactSpacing),
+                    ) {
+                        InstrumentSkinPreview(draft = draft)
+                        AppButton(
+                            onClick = controller::uploadGeneratedSkin,
+                            enabled = controlsEnabled && state.targetHost.isNotBlank(),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            AppText("上传此皮肤", style = AppDesign.typography.button)
+                        }
+                        AppText(
+                            text = "生成包仅保留在当前应用会话中。上传失败或停止后可直接重试；" +
+                                "更改图片或预设后需要重新生成。仪表确认前不代表皮肤已生效。",
+                            style = AppDesign.typography.summary,
+                            color = AppDesign.colors.onSurfaceVariant,
+                        )
+                    }
                 }
             }
         }
@@ -225,13 +267,6 @@ private fun ImageSourceRow(
             AppText("选择", style = AppDesign.typography.button)
         }
     }
-}
-
-private fun skinSourcesReady(state: InstrumentThemeState): Boolean = when (state.preset) {
-    InstrumentSkinPreset.PortraitOnly -> !state.portraitSource.isNullOrBlank()
-    InstrumentSkinPreset.BackgroundOnly -> !state.backgroundSource.isNullOrBlank()
-    InstrumentSkinPreset.PortraitAndBackground ->
-        !state.portraitSource.isNullOrBlank() && !state.backgroundSource.isNullOrBlank()
 }
 
 private fun sourceLabel(source: String): String =

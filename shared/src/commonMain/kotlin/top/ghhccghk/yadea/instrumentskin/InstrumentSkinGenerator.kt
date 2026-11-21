@@ -1,6 +1,8 @@
 package top.ghhccghk.yadea.instrumentskin
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 
 /**
  * 仪表皮肤预设，对应原 InstrumentSkinPreset。
@@ -17,9 +19,9 @@ enum class InstrumentSkinPreset(val label: String) {
  */
 class InstrumentSkinGenerator {
 
-    private companion object {
+    companion object {
         const val TARGET_PACK_BYTES = 332_496
-        val JPEG_QUALITIES = listOf(88, 75, 60, 45, 30, 20, 10)
+        private val JPEG_QUALITIES = listOf(88, 75, 60, 45, 30, 20, 10)
     }
 
     private data class Pose(val scale: Float, val dx: Float, val dy: Float)
@@ -63,25 +65,32 @@ class InstrumentSkinGenerator {
         backgroundSource: String?,
         onStatus: (String) -> Unit = {},
         cancelled: () -> Boolean = { false },
+        onProgress: (Float) -> Unit = {},
     ): ByteArray {
-        if (cancelled()) throw CancellationException("皮肤任务已停止")
+        suspend fun checkActive() {
+            currentCoroutineContext().ensureActive()
+            if (cancelled()) throw CancellationException("皮肤任务已停止")
+        }
+        checkActive()
 
         val reference = InstrumentSkinPack.parse(referencePack)
-        val portrait = portraitSource?.let { decodeInstrumentImage(it) }
-        val background = backgroundSource?.let { decodeInstrumentImage(it) }
-
-        require(preset == InstrumentSkinPreset.BackgroundOnly || portrait != null) {
-            "小圈预设必须选择图片"
-        }
-        require(preset == InstrumentSkinPreset.PortraitOnly || background != null) {
-            "背景预设必须选择图片"
-        }
-
+        var portrait: InstrumentRaster? = null
+        var background: InstrumentRaster? = null
         val frames = LinkedHashMap<String, InstrumentRaster>()
         try {
+            if (preset != InstrumentSkinPreset.BackgroundOnly) {
+                portrait = portraitSource?.let { decodeInstrumentImage(it) }
+                require(portrait != null) { "小圈图片读取或解码失败，请重新选择" }
+            }
+            checkActive()
+            if (preset != InstrumentSkinPreset.PortraitOnly) {
+                background = backgroundSource?.let { decodeInstrumentImage(it) }
+                require(background != null) { "背景图片读取或解码失败，请重新选择" }
+            }
+            checkActive()
             // 先统一渲染 20 帧，再按原 App 的质量阶梯反复编码直到满足仪表包大小。
             InstrumentSkinPack.IMAGE_NAMES.forEachIndexed { index, frameName ->
-                if (cancelled()) throw CancellationException("皮肤任务已停止")
+                checkActive()
                 onStatus("正在生成皮肤帧 ${index + 1}/20")
                 val referenceFrame = decodeInstrumentImage(reference.getValue(frameName))
                     ?: error("参考皮肤帧缺失：$frameName")
@@ -97,22 +106,28 @@ class InstrumentSkinGenerator {
                     referenceFrame.release()
                 }
                 frames[frameName] = frame
+                onProgress((index + 1f) / InstrumentSkinPack.IMAGE_NAMES.size * 0.6f)
             }
 
-            if (cancelled()) throw CancellationException("皮肤任务已停止")
+            checkActive()
             JPEG_QUALITIES.forEachIndexed { qualityIndex, quality ->
-                if (cancelled()) throw CancellationException("皮肤任务已停止")
+                checkActive()
                 onStatus("正在压缩皮肤 ${qualityIndex + 1}/${JPEG_QUALITIES.size}，JPEG=$quality")
                 val files = LinkedHashMap<String, ByteArray>()
                 InstrumentSkinPack.IMAGE_NAMES.forEach { frameName ->
-                    if (cancelled()) throw CancellationException("皮肤任务已停止")
+                    checkActive()
                     files[frameName] = encodeInstrumentJpeg(frames.getValue(frameName), quality)
                 }
                 files["version.ini"] = InstrumentSkinPack.versionIni(files)
                 val pack = InstrumentSkinPack.build(files)
                 // 生成后自校验，与原实现一致。
                 InstrumentSkinPack.parse(pack)
-                if (pack.size <= TARGET_PACK_BYTES) return pack
+                checkActive()
+                onProgress(0.6f + (qualityIndex + 1f) / JPEG_QUALITIES.size * 0.4f)
+                if (pack.size <= TARGET_PACK_BYTES) {
+                    onProgress(1f)
+                    return pack
+                }
             }
             error("图片细节过多，压缩到最低质量后仍超过仪表皮肤上限")
         } finally {
@@ -135,26 +150,31 @@ class InstrumentSkinGenerator {
         val cy = p.scale * 240f + p.dy
         val radius = p.scale * 306f
 
-        when (preset) {
-            InstrumentSkinPreset.PortraitOnly -> {
-                // 保留参考背景，仅替换圆形小圈。
-                canvas.drawCenterCrop(reference, 0f, 0f, 800f, 480f)
-                canvas.drawCircleColor(cx, cy, radius, 0xFF000000.toInt())
-                portrait?.let { canvas.drawCirclePortrait(it, cx, cy, radius) }
-                canvas.drawCircleColor(cx, cy, radius, 0x22000000)
+        try {
+            when (preset) {
+                InstrumentSkinPreset.PortraitOnly -> {
+                    // 保留参考背景，仅替换圆形小圈。
+                    canvas.drawCenterCrop(reference, 0f, 0f, 800f, 480f)
+                    canvas.drawCircleColor(cx, cy, radius, 0xFF000000.toInt())
+                    portrait?.let { canvas.drawCirclePortrait(it, cx, cy, radius) }
+                    canvas.drawCircleColor(cx, cy, radius, 0x22000000)
+                }
+                InstrumentSkinPreset.BackgroundOnly -> {
+                    canvas.fillColor(0xFF000000.toInt())
+                    background?.let { canvas.drawCenterCrop(it, 0f, 0f, 800f, 480f) }
+                    canvas.drawCircleStroke(cx, cy, radius - 1f, 0x99333333.toInt(), 2f)
+                }
+                InstrumentSkinPreset.PortraitAndBackground -> {
+                    canvas.fillColor(0xFF000000.toInt())
+                    background?.let { canvas.drawCenterCrop(it, 0f, 0f, 800f, 480f) }
+                    portrait?.let { canvas.drawCirclePortrait(it, cx, cy, radius) }
+                }
             }
-            InstrumentSkinPreset.BackgroundOnly -> {
-                canvas.fillColor(0xFF000000.toInt())
-                background?.let { canvas.drawCenterCrop(it, 0f, 0f, 800f, 480f) }
-                canvas.drawCircleStroke(cx, cy, radius - 1f, 0x99333333.toInt(), 2f)
-            }
-            InstrumentSkinPreset.PortraitAndBackground -> {
-                canvas.fillColor(0xFF000000.toInt())
-                background?.let { canvas.drawCenterCrop(it, 0f, 0f, 800f, 480f) }
-                portrait?.let { canvas.drawCirclePortrait(it, cx, cy, radius) }
-            }
+            return canvas
+        } catch (error: Throwable) {
+            canvas.release()
+            throw error
         }
-        return canvas
     }
 
 }
