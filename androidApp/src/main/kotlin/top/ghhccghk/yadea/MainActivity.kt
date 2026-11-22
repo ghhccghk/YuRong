@@ -35,6 +35,7 @@ import top.ghhccghk.yadea.network.createHttpTransport
 import top.ghhccghk.yadea.auth.YadeaAuthGateway
 import top.ghhccghk.yadea.carsetting.YadeaCarSettingsGateway
 import top.ghhccghk.yadea.instrumentskin.AndroidInstrumentImageContext
+import top.ghhccghk.yadea.instrumentskin.AndroidInstrumentCatalogPackageTransport
 import top.ghhccghk.yadea.image.AndroidImageCacheContext
 import top.ghhccghk.yadea.ota.YadeaOtaGateway
 import top.ghhccghk.yadea.ota.WifiOtaInstaller
@@ -381,6 +382,7 @@ class MainActivity : ComponentActivity() {
             deviceIdProvider = deviceIdProvider,
             clientInfoProvider = clientInfoProvider,
             timestampProvider = { System.currentTimeMillis() },
+            catalogPackageTransport = AndroidInstrumentCatalogPackageTransport(),
         )
         val frameSourceFactory = AndroidFrameSourceFactory(this, this)
         val permissionChecker = AndroidPermissionChecker(this)

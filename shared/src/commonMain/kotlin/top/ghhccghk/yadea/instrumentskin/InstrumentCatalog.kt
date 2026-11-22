@@ -26,6 +26,13 @@ data class InstrumentCatalogItem(
 data class InstrumentCatalogPage(val items: List<InstrumentCatalogItem>, val hasNext: Boolean)
 
 interface InstrumentCatalogGateway {
+    val supportsPackageDownload: Boolean get() = false
+
+    suspend fun downloadCatalogPackage(
+        catalogSession: String,
+        item: InstrumentCatalogItem,
+    ): InstrumentCatalogPackageResult = InstrumentCatalogPackageResult.Failure.DownloadFailed
+
     suspend fun loadInstrumentCatalog(
         vin: String,
         modelNo: String,

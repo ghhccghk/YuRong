@@ -4,8 +4,12 @@ import top.ghhccghk.yadea.auth.Crypto
 import top.ghhccghk.yadea.auth.GatewaySigner
 import top.ghhccghk.yadea.instrumentskin.INSTRUMENT_CATALOG_SETTING_ID
 import top.ghhccghk.yadea.instrumentskin.InstrumentCatalogGateway
+import top.ghhccghk.yadea.instrumentskin.InstrumentCatalogItem
+import top.ghhccghk.yadea.instrumentskin.InstrumentCatalogPackageResult
+import top.ghhccghk.yadea.instrumentskin.InstrumentCatalogPackageTransport
 import top.ghhccghk.yadea.instrumentskin.InstrumentCatalogPage
 import top.ghhccghk.yadea.instrumentskin.InstrumentCatalogType
+import top.ghhccghk.yadea.instrumentskin.downloadInstrumentCatalogPackage
 import top.ghhccghk.yadea.instrumentskin.parseInstrumentCatalogPage
 import top.ghhccghk.yadea.network.GatewayClientInfo
 import top.ghhccghk.yadea.network.GatewayRequestHeaders
@@ -15,6 +19,8 @@ import top.ghhccghk.yadea.network.HttpTransport
 import top.ghhccghk.yadea.network.JsonSupport
 import top.ghhccghk.yadea.network.NetworkLog
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /** 云端 `CarSettingBean$BikeConfig` 的 UI 子集。 */
 data class CloudBikeConfig(
@@ -350,7 +356,24 @@ class YadeaCarSettingsGateway(
     private val clientInfoProvider: () -> GatewayClientInfo = { GatewayClientInfo() },
     private val timestampProvider: () -> Long,
     private val baseUrl: String = DEFAULT_BASE_URL,
+    private val catalogPackageTransport: InstrumentCatalogPackageTransport? = null,
 ) : CarSettingsGateway, CustomSoundGateway, InstrumentCatalogGateway {
+
+    override val supportsPackageDownload: Boolean get() = catalogPackageTransport != null
+    private val catalogPackageDownloadLock = Mutex()
+
+    override suspend fun downloadCatalogPackage(
+        catalogSession: String,
+        item: InstrumentCatalogItem,
+    ): InstrumentCatalogPackageResult = catalogPackageDownloadLock.withLock {
+        val token = catalogSession.trim()
+        if (token.isBlank() || tokenProvider().trim() != token) {
+            return@withLock InstrumentCatalogPackageResult.Failure.SessionChanged
+        }
+        val transport = catalogPackageTransport ?: return@withLock InstrumentCatalogPackageResult.Failure.DownloadFailed
+        val result = downloadInstrumentCatalogPackage(item, transport)
+        if (tokenProvider().trim() == token) result else InstrumentCatalogPackageResult.Failure.SessionChanged
+    }
 
     override suspend fun loadInstrumentCatalog(
         vin: String,

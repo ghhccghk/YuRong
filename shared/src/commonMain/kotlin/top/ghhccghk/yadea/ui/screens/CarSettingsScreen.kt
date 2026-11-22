@@ -680,6 +680,7 @@ fun CarSettingsScreen(
             gateway = instrumentCatalogGateway,
             vin = catalogVin,
             modelNo = catalogModel,
+            catalogSession = instrumentCatalogSession,
             onDismiss = { showInstrumentCatalog = false },
         )
     }

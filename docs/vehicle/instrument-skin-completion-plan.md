@@ -30,11 +30,16 @@
 - 更改或移除覆盖后使旧生成包失效；预览继续读取实际打包的 JPEG。沿用 332496 字节上限、质量阶梯、资源顺序和 CRC 校验，不修改车辆传输协议。
 - 原版在连接仪表前将生成包写入应用目录的 `skins/generated_SKINPACKRES`。当前 Android/Desktop 提供显式「导出皮肤包」，由用户选择保存位置，导出与预览和上传使用同一份校验后的字节。取消不清空当前生成包。
 
+## 云端下载阶段
+
+- Android 云端详情页提供「下载并校验」。只对带合法 HTTPS `resourceUrl` 和 32 位十六进制 `downloadHash` 的记录开放；不使用封面和详情图，也不向资源服务器附带账号凭证。
+- 原版 `WallpaperUploadActivity.downloadFile → WallpaperViewModel.M` 清理资源地址中包裹的反引号，`WallpaperViewModel.W0/a1` 计算并比较文件 MD5。实现沿用此校验，将 16 MiB、60 秒作为客户端保护上限，不猜测 `packageSize` 和 `downloadOverTime` 的单位。
+- 下载支持取消和重试。账号、VIN、资源详情发生变化时撤销旧请求；通过校验的字节仅保留在当前详情中，不落盘。MD5 匹配仅代表与目录记录一致，不代表包适配仪表或应用成功。
+
 ## 后续云端阶段
 
-1. **下载安装包。** `WallpaperUploadActivity.downloadFile → WallpaperViewModel.M` 区分 `resourceUrl` 和预览图；`WallpaperViewModel` 对下载文件计算 MD5，与 `downloadHash` 核对。先实现有大小上限、可取消的二进制下载，按账号、VIN、资源 ID 绑定下载事务，损坏或切车时丢弃文件。MD5 通过仅代表下载校验通过，不代表兼容或已经应用。
-2. **应用与回执。** `WallpaperSettingManager` 调用 `WifiSkinConnectHelper`、`WallPaperSendManager`；需核对下载文件的实际包结构、资源分支、仪表 BLE/开机/P 档检查、设备身份、传输和最终应用回执。拿到相符的包和回执证据后再开放写入口；不把下载文件直接送进现有本地 800×480 皮肤协议。
-3. **恢复默认。** `WallpaperSkinActivity$setWallpaperSkinDefault$1` 引用 `COMMAND_CUSTOM_WALLPAPER_SETTING` 和 `COMMAND_CUSTOM_SKIN_SETTING`。待命令参数、帧格式、权限和回执关联都确认后再接入，未知回执时不显示已恢复。
+1. **应用与回执。** `WallpaperSettingManager.D` 按不同阶段调用 `WifiSkinConnectHelper` 和 `WallPaperSendManager.s/o/n`。仍需用真实资源样本或等效静态证据确认下载文件结构和分支兼容性，核对 BLE/开机/P 档、仪表身份及最终应用回执，不能把下载文件直接送进本地 800×480 皮肤协议。
+2. **恢复默认。** `WallpaperSkinActivity$setWallpaperSkinDefault$1` 构造参数为 0 的 `CommandBean`，`qg` 用 BLE 命令映射壁纸 `0x142`、皮肤 `0x143`；这是命令表 ID，不是可直接发送的帧。`WallpaperSkinActivity$a.onNotifyDataCallBack` 在等待操作期间观察对应的 `customWallpaperFeedback/customSkinFeedback` 为 0，另有 5 秒超时。接入前仍需确认打包参数和目标连接，并区分设置后新收到的有效 TTP 数据、缺失字段补零和早已处于默认值，不能把任意收到的 0 当作成功。
 
 ## 验证边界
 
