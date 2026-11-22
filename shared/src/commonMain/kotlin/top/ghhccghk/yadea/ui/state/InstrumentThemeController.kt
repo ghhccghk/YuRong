@@ -18,6 +18,7 @@ import kotlinx.coroutines.withContext
 import kotlin.concurrent.Volatile
 import top.ghhccghk.yadea.instrumentskin.InstrumentImagePicker
 import top.ghhccghk.yadea.instrumentskin.InstrumentSkinDraft
+import top.ghhccghk.yadea.instrumentskin.InstrumentSkinExporter
 import top.ghhccghk.yadea.instrumentskin.InstrumentSkinGenerator
 import top.ghhccghk.yadea.instrumentskin.InstrumentSkinPack
 import top.ghhccghk.yadea.instrumentskin.InstrumentSkinPreset
@@ -31,6 +32,7 @@ import top.ghhccghk.yadea.toEpochMillis
 enum class InstrumentThemeOperation {
     Wallpaper,
     GenerateSkin,
+    ExportSkin,
     Skin,
 }
 
@@ -76,6 +78,8 @@ class InstrumentThemeController(
     val state: StateFlow<InstrumentThemeState> = _state.asStateFlow()
 
     val canPickImages: Boolean get() = imagePicker?.canPick == true
+    private val skinExporter = imagePicker as? InstrumentSkinExporter
+    val canExportSkin: Boolean get() = skinExporter != null
 
     @Volatile
     private var activeTcp: TcpTransport? = null
@@ -224,8 +228,17 @@ class InstrumentThemeController(
         launchTask(InstrumentThemeOperation.Skin, "正在上传已生成的皮肤") {
             val tcp = openTarget()
             coroutineScope {
-                createSession(tcp, this).uploadSkin(draft.uploadBytes())
+                createSession(tcp, this).uploadSkin(draft.copyPackBytes())
             }
+        }
+    }
+
+    fun exportGeneratedSkin() {
+        val exporter = skinExporter ?: return
+        val draft = _state.value.generatedSkin ?: return
+        launchTask(InstrumentThemeOperation.ExportSkin, "正在选择保存位置", requiresTarget = false) {
+            val saved = exporter.saveSkinPack(draft.copyPackBytes())
+            update { copy(status = if (saved) "皮肤包已导出" else "已取消导出") }
         }
     }
 

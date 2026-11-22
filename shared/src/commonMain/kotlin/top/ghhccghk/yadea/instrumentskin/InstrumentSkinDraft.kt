@@ -11,7 +11,7 @@ class InstrumentSkinDraft private constructor(
 
     fun previewJpeg(frameName: String): ByteArray = images.getValue(frameName).copyOf()
 
-    internal fun uploadBytes(): ByteArray = pack.copyOf()
+    internal fun copyPackBytes(): ByteArray = pack.copyOf()
 
     companion object {
         internal fun fromPack(preset: InstrumentSkinPreset, bytes: ByteArray): InstrumentSkinDraft {

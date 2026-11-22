@@ -164,8 +164,17 @@ fun InstrumentThemeScreen(
                         ) {
                             AppText("上传此皮肤", style = AppDesign.typography.button)
                         }
+                        if (controller.canExportSkin) {
+                            AppOutlinedButton(
+                                onClick = controller::exportGeneratedSkin,
+                                enabled = state.canEdit,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                AppText("导出皮肤包", style = AppDesign.typography.button)
+                            }
+                        }
                         AppText(
-                            text = "生成包仅保留在当前应用会话中。上传失败或停止后可直接重试；" +
+                            text = "未导出的生成包仅保留在当前应用会话中。上传失败或停止后可直接重试；" +
                                 "更改图片或预设后需要重新生成。仪表确认前不代表皮肤已生效。",
                             style = AppDesign.typography.summary,
                             color = AppDesign.colors.onSurfaceVariant,
