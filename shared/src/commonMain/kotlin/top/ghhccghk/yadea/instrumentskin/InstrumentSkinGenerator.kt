@@ -7,10 +7,15 @@ import kotlinx.coroutines.ensureActive
 /**
  * 仪表皮肤预设，对应原 InstrumentSkinPreset。
  */
-enum class InstrumentSkinPreset(val label: String) {
-    PortraitOnly("换小圈"),
-    BackgroundOnly("换背景"),
-    PortraitAndBackground("小圈+背景"),
+enum class InstrumentSkinPreset(
+    val label: String,
+    val usesPortrait: Boolean = false,
+    val usesBackground: Boolean = false,
+) {
+    PortraitOnly("换小圈", usesPortrait = true),
+    BackgroundOnly("换背景", usesBackground = true),
+    PortraitAndBackground("小圈+背景", usesPortrait = true, usesBackground = true),
+    FrameOnly("仅逐帧"),
 }
 
 /**
@@ -66,6 +71,7 @@ class InstrumentSkinGenerator {
         onStatus: (String) -> Unit = {},
         cancelled: () -> Boolean = { false },
         onProgress: (Float) -> Unit = {},
+        frameSources: Map<String, String> = emptyMap(),
     ): ByteArray {
         suspend fun checkActive() {
             currentCoroutineContext().ensureActive()
@@ -74,39 +80,51 @@ class InstrumentSkinGenerator {
         checkActive()
 
         val reference = InstrumentSkinPack.parse(referencePack)
+        val names = InstrumentSkinPack.IMAGE_NAMES
+        require(frameSources.keys.all { it in names } && frameSources.values.none { it.isBlank() }) {
+            "逐帧图片来源无效"
+        }
+        require(preset != InstrumentSkinPreset.FrameOnly || frameSources.isNotEmpty()) { "请至少导入一张帧图片" }
+        val hasPresetFrames = names.any { it !in frameSources }
         var portrait: InstrumentRaster? = null
         var background: InstrumentRaster? = null
         val frames = LinkedHashMap<String, InstrumentRaster>()
         try {
-            if (preset != InstrumentSkinPreset.BackgroundOnly) {
+            if (hasPresetFrames && preset.usesPortrait) {
                 portrait = portraitSource?.let { decodeInstrumentImage(it) }
                 require(portrait != null) { "小圈图片读取或解码失败，请重新选择" }
             }
             checkActive()
-            if (preset != InstrumentSkinPreset.PortraitOnly) {
+            if (hasPresetFrames && preset.usesBackground) {
                 background = backgroundSource?.let { decodeInstrumentImage(it) }
                 require(background != null) { "背景图片读取或解码失败，请重新选择" }
             }
             checkActive()
             // 先统一渲染 20 帧，再按原 App 的质量阶梯反复编码直到满足仪表包大小。
-            InstrumentSkinPack.IMAGE_NAMES.forEachIndexed { index, frameName ->
+            names.forEachIndexed { index, frameName ->
                 checkActive()
-                onStatus("正在生成皮肤帧 ${index + 1}/20")
-                val referenceFrame = decodeInstrumentImage(reference.getValue(frameName))
-                    ?: error("参考皮肤帧缺失：$frameName")
-                val frame = try {
-                    renderFrame(
-                        reference = referenceFrame,
-                        frameName = frameName,
-                        preset = preset,
-                        portrait = portrait,
-                        background = background,
-                    )
-                } finally {
-                    referenceFrame.release()
+                onStatus("正在生成皮肤帧 ${index + 1}/${names.size}：$frameName")
+                val source = frameSources[frameName]
+                val frame = when {
+                    source != null -> renderOverride(frameName, source)
+                    preset == InstrumentSkinPreset.FrameOnly -> {
+                        // 未覆盖的参考帧保留原 JPEG 字节。
+                        null
+                    }
+                    else -> {
+                        val referenceFrame = if (preset == InstrumentSkinPreset.PortraitOnly) {
+                            decodeInstrumentImage(reference.getValue(frameName))
+                                ?: error("参考皮肤帧缺失：$frameName")
+                        } else null
+                        try {
+                            renderFrame(referenceFrame, frameName, preset, portrait, background)
+                        } finally {
+                            referenceFrame?.release()
+                        }
+                    }
                 }
-                frames[frameName] = frame
-                onProgress((index + 1f) / InstrumentSkinPack.IMAGE_NAMES.size * 0.6f)
+                if (frame != null) frames[frameName] = frame
+                onProgress((index + 1f) / names.size * 0.6f)
             }
 
             checkActive()
@@ -114,9 +132,11 @@ class InstrumentSkinGenerator {
                 checkActive()
                 onStatus("正在压缩皮肤 ${qualityIndex + 1}/${JPEG_QUALITIES.size}，JPEG=$quality")
                 val files = LinkedHashMap<String, ByteArray>()
-                InstrumentSkinPack.IMAGE_NAMES.forEach { frameName ->
+                names.forEach { frameName ->
                     checkActive()
-                    files[frameName] = encodeInstrumentJpeg(frames.getValue(frameName), quality)
+                    val frame = frames[frameName]
+                    files[frameName] = if (frame == null) reference.getValue(frameName)
+                    else encodeInstrumentJpeg(frame, quality)
                 }
                 files["version.ini"] = InstrumentSkinPack.versionIni(files)
                 val pack = InstrumentSkinPack.build(files)
@@ -129,7 +149,7 @@ class InstrumentSkinGenerator {
                     return pack
                 }
             }
-            error("图片细节过多，压缩到最低质量后仍超过仪表皮肤上限")
+            error("压缩后仍超过仪表皮肤上限，请更换细节较少的图片")
         } finally {
             frames.values.forEach { it.release() }
             portrait?.release()
@@ -137,8 +157,25 @@ class InstrumentSkinGenerator {
         }
     }
 
-    private suspend fun renderFrame(
-        reference: InstrumentRaster,
+    private suspend fun renderOverride(frameName: String, source: String): InstrumentRaster {
+        val image = decodeInstrumentImage(source) ?: error("无法读取 $frameName 的图片，请重新导入")
+        try {
+            val canvas = createInstrumentCanvas(800, 480)
+            try {
+                canvas.fillColor(0xFF000000.toInt())
+                canvas.drawCenterCrop(image, 0f, 0f, 800f, 480f)
+                return canvas
+            } catch (error: Throwable) {
+                canvas.release()
+                throw error
+            }
+        } finally {
+            image.release()
+        }
+    }
+
+    private fun renderFrame(
+        reference: InstrumentRaster?,
         frameName: String,
         preset: InstrumentSkinPreset,
         portrait: InstrumentRaster?,
@@ -154,7 +191,7 @@ class InstrumentSkinGenerator {
             when (preset) {
                 InstrumentSkinPreset.PortraitOnly -> {
                     // 保留参考背景，仅替换圆形小圈。
-                    canvas.drawCenterCrop(reference, 0f, 0f, 800f, 480f)
+                    canvas.drawCenterCrop(checkNotNull(reference), 0f, 0f, 800f, 480f)
                     canvas.drawCircleColor(cx, cy, radius, 0xFF000000.toInt())
                     portrait?.let { canvas.drawCirclePortrait(it, cx, cy, radius) }
                     canvas.drawCircleColor(cx, cy, radius, 0x22000000)
@@ -169,6 +206,7 @@ class InstrumentSkinGenerator {
                     background?.let { canvas.drawCenterCrop(it, 0f, 0f, 800f, 480f) }
                     portrait?.let { canvas.drawCirclePortrait(it, cx, cy, radius) }
                 }
+                InstrumentSkinPreset.FrameOnly -> error("仅逐帧模式不合成预设图像")
             }
             return canvas
         } catch (error: Throwable) {

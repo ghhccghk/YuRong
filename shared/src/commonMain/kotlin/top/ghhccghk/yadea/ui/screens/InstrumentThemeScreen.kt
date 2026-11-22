@@ -3,14 +3,25 @@ package top.ghhccghk.yadea.ui
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import top.ghhccghk.yadea.instrumentskin.InstrumentSkinPack
 import top.ghhccghk.yadea.instrumentskin.InstrumentSkinPreset
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.extended.Close
 
 @Composable
 fun InstrumentThemeScreen(
@@ -22,6 +33,7 @@ fun InstrumentThemeScreen(
     val dimensions = AppDesign.dimensions
     val pickerAvailable = controller.canPickImages
     val controlsEnabled = pickerAvailable && state.canEdit
+    var showFrames by remember { mutableStateOf(false) }
 
     LazyColumn(
         modifier = modifier.fillMaxWidth(),
@@ -51,14 +63,16 @@ fun InstrumentThemeScreen(
                     ),
                     verticalArrangement = Arrangement.spacedBy(dimensions.compactSpacing),
                 ) {
-                    AppSegmentedControl(
+                    AppPopupPreference(
+                        title = "皮肤预设",
                         options = InstrumentSkinPreset.entries.map { it.label },
                         selectedIndex = InstrumentSkinPreset.entries.indexOf(state.preset),
-                        onSelected = { controller.selectPreset(InstrumentSkinPreset.entries[it]) },
+                        onSelectedIndexChange = { controller.selectPreset(InstrumentSkinPreset.entries[it]) },
                         modifier = Modifier.fillMaxWidth(),
-                        enabled = { controlsEnabled },
+                        enabled = controlsEnabled,
+                        contentPadding = PaddingValues(vertical = dimensions.itemVerticalPadding),
                     )
-                    if (state.preset != InstrumentSkinPreset.BackgroundOnly) {
+                    if (state.preset.usesPortrait && state.needsPresetImages) {
                         ImageSourceRow(
                             title = "小圈图片",
                             source = state.portraitSource,
@@ -66,7 +80,7 @@ fun InstrumentThemeScreen(
                             onPick = controller::choosePortrait,
                         )
                     }
-                    if (state.preset != InstrumentSkinPreset.PortraitOnly) {
+                    if (state.preset.usesBackground && state.needsPresetImages) {
                         ImageSourceRow(
                             title = "背景图片",
                             source = state.backgroundSource,
@@ -79,9 +93,18 @@ fun InstrumentThemeScreen(
                             InstrumentSkinPreset.PortraitOnly -> "保留参考背景，替换圆形图片；图片按圆形区域居中裁切。"
                             InstrumentSkinPreset.BackgroundOnly -> "替换全屏背景并保留圆形描边，原小圈内容不会保留。"
                             InstrumentSkinPreset.PortraitAndBackground -> "同时替换背景与圆形图片，两张图片分别居中裁切。"
+                            InstrumentSkinPreset.FrameOnly -> "未替换的帧沿用参考模板，无需导入小圈或背景图。"
                         },
                         style = AppDesign.typography.summary,
                         color = AppDesign.colors.onSurfaceVariant,
+                    )
+                    AppActionPreference(
+                        title = "逐帧自定义",
+                        value = "${state.frameSources.size}/${InstrumentSkinPack.IMAGE_NAMES.size}",
+                        summary = "自定义图替换整帧，按 800×480 居中裁切",
+                        enabled = controlsEnabled,
+                        onClick = { showFrames = true },
+                        contentPadding = PaddingValues(vertical = dimensions.itemVerticalPadding),
                     )
                     AppOutlinedButton(
                         onClick = controller::generateSkin,
@@ -216,6 +239,49 @@ fun InstrumentThemeScreen(
                 color = AppDesign.colors.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = dimensions.compactSpacing),
             )
+        }
+    }
+    if (showFrames) {
+        AppBottomSheet(
+            show = true,
+            title = "逐帧自定义",
+            onDismissRequest = { showFrames = false },
+        ) {
+            val selecting = state.selectingImage
+            if (selecting != null) {
+                AppText("正在选择$selecting…", style = AppDesign.typography.summary)
+            }
+            LazyColumn(
+                modifier = Modifier.fillMaxWidth().heightIn(max = 480.dp),
+            ) {
+                items(InstrumentSkinPack.IMAGE_NAMES, key = { it }) { name ->
+                    val source = state.frameSources[name]
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        AppActionPreference(
+                            title = name,
+                            summary = source?.let(::sourceLabel) ?: if (state.preset == InstrumentSkinPreset.FrameOnly) {
+                                "参考图"
+                            } else {
+                                "随预设生成"
+                            },
+                            onClick = { controller.chooseSkinFrame(name) },
+                            modifier = Modifier.weight(1f),
+                            enabled = controlsEnabled,
+                        )
+                        if (source != null) {
+                            AppIconButton(
+                                icon = MiuixIcons.Close,
+                                contentDescription = "移除 $name 的自定义图",
+                                onClick = { controller.resetSkinFrame(name) },
+                                enabled = controlsEnabled,
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 }

@@ -19,6 +19,7 @@ import kotlin.concurrent.Volatile
 import top.ghhccghk.yadea.instrumentskin.InstrumentImagePicker
 import top.ghhccghk.yadea.instrumentskin.InstrumentSkinDraft
 import top.ghhccghk.yadea.instrumentskin.InstrumentSkinGenerator
+import top.ghhccghk.yadea.instrumentskin.InstrumentSkinPack
 import top.ghhccghk.yadea.instrumentskin.InstrumentSkinPreset
 import top.ghhccghk.yadea.instrumentskin.InstrumentTransferSession
 import top.ghhccghk.yadea.instrumentskin.loadInstrumentSkinReferencePack
@@ -39,6 +40,7 @@ data class InstrumentThemeState(
     val portraitSource: String? = null,
     val backgroundSource: String? = null,
     val preset: InstrumentSkinPreset = InstrumentSkinPreset.PortraitOnly,
+    val frameSources: Map<String, String> = emptyMap(),
     val generatedSkin: InstrumentSkinDraft? = null,
     val selectingImage: String? = null,
     val operation: InstrumentThemeOperation? = null,
@@ -48,11 +50,13 @@ data class InstrumentThemeState(
 ) {
     val busy: Boolean get() = operation != null
     val canEdit: Boolean get() = !busy && selectingImage == null
-    val skinSourcesReady: Boolean get() = when (preset) {
-        InstrumentSkinPreset.PortraitOnly -> !portraitSource.isNullOrBlank()
-        InstrumentSkinPreset.BackgroundOnly -> !backgroundSource.isNullOrBlank()
-        InstrumentSkinPreset.PortraitAndBackground ->
-            !portraitSource.isNullOrBlank() && !backgroundSource.isNullOrBlank()
+    val needsPresetImages: Boolean get() =
+        InstrumentSkinPack.IMAGE_NAMES.any { it !in frameSources }
+    val skinSourcesReady: Boolean get() = when {
+        preset == InstrumentSkinPreset.FrameOnly -> frameSources.isNotEmpty()
+        !needsPresetImages -> true
+        else -> (!preset.usesPortrait || !portraitSource.isNullOrBlank()) &&
+            (!preset.usesBackground || !backgroundSource.isNullOrBlank())
     }
 }
 
@@ -107,15 +111,34 @@ class InstrumentThemeController(
     fun choosePortrait() = chooseImage("小圈图片") { source ->
         copy(
             portraitSource = source,
-            generatedSkin = if (preset == InstrumentSkinPreset.BackgroundOnly) generatedSkin else null,
+            generatedSkin = if (preset.usesPortrait && needsPresetImages) null else generatedSkin,
         )
     }
 
     fun chooseBackground() = chooseImage("背景图片") { source ->
         copy(
             backgroundSource = source,
-            generatedSkin = if (preset == InstrumentSkinPreset.PortraitOnly) generatedSkin else null,
+            generatedSkin = if (preset.usesBackground && needsPresetImages) null else generatedSkin,
         )
+    }
+
+    fun chooseSkinFrame(frameName: String) {
+        if (frameName !in InstrumentSkinPack.IMAGE_NAMES) return
+        chooseImage("帧 $frameName") { source ->
+            copy(frameSources = frameSources + (frameName to source), generatedSkin = null)
+        }
+    }
+
+    fun resetSkinFrame(frameName: String) {
+        if (closed || !_state.value.canEdit || frameName !in _state.value.frameSources) return
+        update {
+            copy(
+                frameSources = frameSources - frameName,
+                generatedSkin = null,
+                status = "已移除 $frameName 的自定义图，请重新生成皮肤",
+                error = null,
+            )
+        }
     }
 
     fun startWallpaper() {
@@ -148,12 +171,14 @@ class InstrumentThemeController(
         if (closed || !_state.value.canEdit) return
         val current = _state.value
         val preset = current.preset
-        if (preset != InstrumentSkinPreset.BackgroundOnly && current.portraitSource.isNullOrBlank()) {
-            update { copy(error = "当前预设需要选择小圈图片") }
-            return
-        }
-        if (preset != InstrumentSkinPreset.PortraitOnly && current.backgroundSource.isNullOrBlank()) {
-            update { copy(error = "当前预设需要选择背景图片") }
+        if (!current.skinSourcesReady) {
+            update {
+                copy(error = when {
+                    preset == InstrumentSkinPreset.FrameOnly -> "请至少导入一张帧图片"
+                    preset.usesPortrait && portraitSource.isNullOrBlank() -> "当前预设需要选择小圈图片"
+                    else -> "当前预设需要选择背景图片"
+                })
+            }
             return
         }
         val portrait = current.portraitSource
@@ -169,6 +194,7 @@ class InstrumentThemeController(
                     preset = preset,
                     portraitSource = portrait,
                     backgroundSource = background,
+                    frameSources = current.frameSources,
                     onStatus = { message ->
                         update { copy(status = message) }
                     },
