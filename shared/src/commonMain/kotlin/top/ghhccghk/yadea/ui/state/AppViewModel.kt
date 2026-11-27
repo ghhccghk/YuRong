@@ -192,6 +192,28 @@ class AppViewModel(
     private var mirrorEngine: MirrorEngine? = null
     private var tcpTransport: TcpTransport? = null
     private var udpTransport: UdpTransport? = null
+    private val navigationSession = NavigationMirrorSession(
+        scope = scope,
+        factory = frameSourceFactory,
+        onFrame = { source, bitmap ->
+            if (acceptingFramesFrom.value === source) submitSourceFrame(source, bitmap) else bitmap.recycle()
+        },
+        onPreview = { _, frame ->
+            if (frame != null) {
+                _sourceDimensions.value = frame.dimensions
+            }
+        },
+        onReset = { source ->
+            _sourcePreviewJpeg.value = null
+            if (acceptingFramesFrom.value === source) frameBus.discardLatestFrame()
+        },
+        onFailure = ::handleSourceFailure,
+    )
+    val navigationMirrorSource = navigationSession.selection
+    val navigationMirrorCapabilities = navigationSession.available
+    val navigationMirrorPreview = navigationSession.frames
+    val navigationMirrorStatus = navigationSession.message
+    val navigationMirrorActive = navigationSession.running
 
     init {
         debug("AppViewModel 初始化, p2pManager=${if (p2pManager != null) "OK" else "NULL"}")
@@ -452,8 +474,13 @@ class AppViewModel(
     }
 
     fun selectSource(index: Int) {
+        if (isMirrorSourceLocked()) return
+        if (index != FrameSourceType.Navigation.ordinal) navigationSession.stop()
         _selectedSource.value = index
-        if (index == 2 || index == 3) {
+        if (index == FrameSourceType.Navigation.ordinal) navigationSession.refreshAvailability()
+        if (index == FrameSourceType.Video.ordinal ||
+            index == FrameSourceType.Navigation.ordinal && !usesConnectedNavigation()
+        ) {
             scheduleSourceInspection(_sourceUri.value)
         } else {
             sourceInspectJob?.cancel()
@@ -462,6 +489,53 @@ class AppViewModel(
             _sourceDimensions.value = FrameSourceDimensions(16, 9)
         }
     }
+
+    fun selectNavigationMirrorSource(source: NavigationMirrorSource) {
+        if (isMirrorSourceLocked() || navigationMirrorSource.value == source) return
+        navigationSession.select(source)
+        _sourceDimensions.value = FrameSourceDimensions(16, 9)
+        _sourcePreviewJpeg.value = null
+        scheduleSourceInspection(if (source == NavigationMirrorSource.Address) _sourceUri.value else "")
+    }
+
+    fun refreshNavigationMirrorCapabilities() = navigationSession.refreshAvailability()
+
+    fun openNavigationMirrorSource() {
+        if (!usesConnectedNavigation()) return
+        if (startNavigationMirror(openSystemPage = false) != null) navigationSession.openSystemPage()
+    }
+
+    fun startNavigationPreview() {
+        if (usesConnectedNavigation()) {
+            startNavigationMirror(openSystemPage = navigationMirrorSource.value == NavigationMirrorSource.CarWith)
+        }
+    }
+
+    fun stopNavigationPreview() {
+        if (!isMirrorSourceLocked()) {
+            navigationSession.stop()
+            _sourcePreviewJpeg.value = null
+        }
+    }
+
+    fun sendNavigationMirrorTouch(surfaceId: Long, action: NavigationMirrorTouchAction, x: Int, y: Int) {
+        navigationSession.sendTouch(surfaceId, action, x, y)
+    }
+
+    private fun usesConnectedNavigation() =
+        _selectedSource.value == FrameSourceType.Navigation.ordinal &&
+            navigationMirrorSource.value != NavigationMirrorSource.Address
+
+    private fun isMirrorSourceLocked() = autoMirrorJob?.isActive == true ||
+        stopMirrorJob?.isActive == true ||
+        _mirrorState.value == MirrorState.Negotiating || _mirrorState.value == MirrorState.Running
+
+    private fun startNavigationMirror(openSystemPage: Boolean): NavigationMirrorFrameSource? =
+        navigationSession.start(_cropConfig.value, openSystemPage)?.also { source ->
+            source.onPreviewFrame { bitmap ->
+                if (navigationSession.source === source) publishSourcePreview(source, bitmap) else bitmap.recycle()
+            }
+        }
     val canPickVideoSource: Boolean
         get() = mediaSourcePicker?.canPickVideo == true
 
@@ -491,6 +565,7 @@ class AppViewModel(
         if (!config.isValid) return
         _cropConfig.value = config
         currentFrameSource?.updateCropConfig(config)
+        navigationSession.source?.takeUnless { it === currentFrameSource }?.updateCropConfig(config)
     }
 
     fun selectMirrorQuality(preset: MirrorQualityPreset) {
@@ -541,7 +616,9 @@ class AppViewModel(
     private fun releaseFrameSource(source: top.ghhccghk.yadea.mirror.FrameSource?) {
         source?.onPreviewFrame(null)
         source?.onSourceDimensions(null)
-        runCatching { source?.release() }
+        runCatching {
+            if (source != null && source === navigationSession.source) navigationSession.stop() else source?.release()
+        }
             .onFailure { debug("释放帧源失败: ${it.message}") }
         runCatching { screenCaptureAuthorizer?.releaseScreenCapture() }
             .onFailure { debug("释放屏幕录制授权失败: ${it.message}") }
@@ -557,7 +634,7 @@ class AppViewModel(
             val info = runCatching { mediaSourcePicker.inspectVideo(uri) }.getOrNull()
                 ?: return@launch
             if (_sourceUri.value != uri ||
-                (_selectedSource.value != 2 && _selectedSource.value != 3)
+                (_selectedSource.value != 2 && _selectedSource.value != 3) || usesConnectedNavigation()
             ) {
                 return@launch
             }
@@ -576,7 +653,7 @@ class AppViewModel(
             val width = (bitmap.width * scale).toInt().coerceAtLeast(2)
             val height = (bitmap.height * scale).toInt().coerceAtLeast(2)
             val preview = JpegEncoder.encodeAtQuality(bitmap, width, height, 70)
-            if (preview.isNotEmpty() && currentFrameSource === source) {
+            if (preview.isNotEmpty() && (currentFrameSource === source || navigationSession.source === source)) {
                 _sourcePreviewJpeg.value = preview
             }
         } catch (error: Throwable) {
@@ -602,7 +679,7 @@ class AppViewModel(
      * BLE 0xFD -> TTP wifiStatusNew=2 -> P2P -> TCP -> MirrorEngine。
      */
     fun startAutoMirror() {
-        if (autoMirrorJob?.isActive == true) return
+        if (isMirrorSourceLocked()) return
         if (instrumentTheme.state.value.busy) {
             publishMirrorConnect(MirrorConnectEvent.Failed("请先停止仪表壁纸或皮肤任务"))
             return
@@ -621,6 +698,12 @@ class AppViewModel(
             bleState.value != BleConnectionState.Ready
         ) {
             publishMirrorConnect(MirrorConnectEvent.Failed("请先连接车辆 BLE"))
+            return
+        }
+        if (usesConnectedNavigation() &&
+            startNavigationMirror(openSystemPage = navigationMirrorSource.value == NavigationMirrorSource.CarWith) == null
+        ) {
+            publishMirrorConnect(MirrorConnectEvent.Failed(navigationMirrorStatus.value))
             return
         }
         autoMirrorJob = scope.launch {
@@ -689,6 +772,7 @@ class AppViewModel(
             if (result == MirrorState.Running) {
                 publishMirrorConnect(MirrorConnectEvent.TcpConnected)
             } else {
+                if (result == null && _mirrorState.value == MirrorState.Negotiating) stopMirror()
                 publishMirrorConnect(
                     MirrorConnectEvent.Failed(
                         mirrorStatus.value.ifBlank { "TCP 连接失败" },
@@ -701,6 +785,7 @@ class AppViewModel(
     fun cancelAutoMirror() {
         autoMirrorJob?.cancel()
         autoMirrorJob = null
+        if (_mirrorState.value == MirrorState.Negotiating) stopMirror()
         publishMirrorConnect(MirrorConnectEvent.Cancel)
     }
 
@@ -709,7 +794,7 @@ class AppViewModel(
     }
 
     fun startMirror(targetHost: String, tcpControlPort: Int = 8888, udpImagePort: Int = 8889) {
-        if (cleaningUp.value) return
+        if (cleaningUp.value || stopMirrorJob?.isActive == true) return
         if (instrumentTheme.state.value.busy) {
             _mirrorState.value = MirrorState.Failed
             _mirrorStatus.value = "请先停止仪表壁纸或皮肤任务"
@@ -720,6 +805,17 @@ class AppViewModel(
             return
         }
         debug("startMirror: TCP=$targetHost:$tcpControlPort, UDP=$targetHost:$udpImagePort")
+
+        val navigationSource = if (usesConnectedNavigation()) {
+            startNavigationMirror(openSystemPage = navigationMirrorSource.value == NavigationMirrorSource.CarWith)
+                ?: run {
+                    _mirrorStatus.value = navigationMirrorStatus.value
+                    _mirrorState.value = MirrorState.Failed
+                    return
+                }
+        } else {
+            null
+        }
 
         val requiredPerms = PermissionChecker.permissionsForSource(_selectedSource.value)
         val missing = permissionChecker?.getMissingPermissions(requiredPerms) ?: emptyList()
@@ -738,14 +834,21 @@ class AppViewModel(
                 0 -> FrameSourceRequest.Camera(cropConfig = _cropConfig.value)
                 1 -> FrameSourceRequest.Screen(cropConfig = _cropConfig.value)
                 2 -> FrameSourceRequest.Video(_sourceUri.value, _cropConfig.value)
-                3 -> FrameSourceRequest.Navigation(_sourceUri.value, _cropConfig.value)
+                3 -> if (navigationSource != null) {
+                    FrameSourceRequest.ConnectedNavigation(navigationMirrorSource.value, _cropConfig.value)
+                } else {
+                    FrameSourceRequest.Navigation(_sourceUri.value, _cropConfig.value)
+                }
                 else -> FrameSourceRequest.Camera(cropConfig = _cropConfig.value)
             }
 
             val source = try {
                 val factory = frameSourceFactory
                     ?: throw IllegalStateException("当前平台未提供投屏源实现")
-                val createdSource = if (
+                val createdSource = if (navigationSource != null) {
+                    check(navigationSession.source === navigationSource) { "车联来源已停止" }
+                    navigationSource
+                } else if (
                     request is FrameSourceRequest.Screen &&
                     screenCaptureAuthorizer != null
                 ) {
@@ -771,14 +874,16 @@ class AppViewModel(
                 return@launch
             }
             currentFrameSource = source
-            source.onFailure { message -> handleSourceFailure(source, message) }
-            source.onSourceDimensions { dimensions ->
-                if (currentFrameSource === source) {
-                    _sourceDimensions.value = dimensions
+            if (source !is NavigationMirrorFrameSource) {
+                source.onFailure { message -> handleSourceFailure(source, message) }
+                source.onSourceDimensions { dimensions ->
+                    if (currentFrameSource === source) {
+                        _sourceDimensions.value = dimensions
+                    }
                 }
-            }
-            source.onPreviewFrame { bitmap ->
-                publishSourcePreview(source, bitmap)
+                source.onPreviewFrame { bitmap ->
+                    publishSourcePreview(source, bitmap)
+                }
             }
 
             val tcp = createTcpTransport()
@@ -885,7 +990,12 @@ class AppViewModel(
                         engine.currentConfig.height,
                     )
                 }.onFailure { debug("更新帧源目标尺寸失败: ${it.message}") }
-                source.start { bitmap -> submitSourceFrame(source, bitmap) }
+                if (source is NavigationMirrorFrameSource) {
+                    check(navigationSession.source === source) { "车联来源已停止" }
+                    source.setProjectionEnabled(true)
+                } else {
+                    source.start { bitmap -> submitSourceFrame(source, bitmap) }
+                }
                 _mirrorState.value = MirrorState.Running
                 _navConfig.value = engine.currentConfig
                 _mirrorStatus.value = "投屏中"
@@ -999,6 +1109,8 @@ class AppViewModel(
         currentFrameSource = null
         runCatching { releaseFrameSource(source) }
             .onFailure { debug("清理帧源失败: ${it.message}") }
+        runCatching { navigationSession.stop() }
+            .onFailure { debug("清理车联来源失败: ${it.message}") }
 
         val engine = mirrorEngine
         mirrorEngine = null

@@ -1,5 +1,8 @@
 package top.ghhccghk.yadea.mirror
 
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
+
 /**
  * 帧源工厂接口 - 各平台实现创建帧源。
  *
@@ -8,7 +11,18 @@ package top.ghhccghk.yadea.mirror
  */
 interface FrameSourceFactory {
     val capabilities: List<FrameSourceCapability>
-        get() = FrameSourceType.entries.map { FrameSourceCapability(it, supported = true) }
+        get() = FrameSourceType.entries.map { type ->
+            when (type) {
+                FrameSourceType.CarWith, FrameSourceType.CarLifePlus ->
+                    FrameSourceCapability(type, supported = false, reason = "当前平台不支持此车联来源")
+                else -> FrameSourceCapability(type, supported = true)
+            }
+        }
+
+    /** Explicit foreground action to open the system source. A null result means the page was opened. */
+    fun openNavigationSource(source: NavigationMirrorSource): String? = "当前平台无法打开此车联来源"
+
+    val navigationAvailabilityChanges: Flow<Unit> get() = emptyFlow()
 
     /** 创建摄像头帧源 */
     fun createCameraSource(): FrameSource
@@ -29,12 +43,14 @@ interface FrameSourceFactory {
             is FrameSourceRequest.Screen -> createScreenSource()
             is FrameSourceRequest.Video -> createVideoSource(request.uri)
             is FrameSourceRequest.Navigation -> createVideoSource(request.uri)
+            is FrameSourceRequest.ConnectedNavigation -> error("当前平台不支持此车联来源")
         }
         val cropConfig = when (request) {
             is FrameSourceRequest.Camera -> request.cropConfig
             is FrameSourceRequest.Screen -> request.cropConfig
             is FrameSourceRequest.Video -> request.cropConfig
             is FrameSourceRequest.Navigation -> request.cropConfig
+            is FrameSourceRequest.ConnectedNavigation -> request.cropConfig
         }
         source.updateCropConfig(cropConfig)
         return source
@@ -47,6 +63,8 @@ enum class FrameSourceType {
     Screen,
     Video,
     Navigation,
+    CarWith,
+    CarLifePlus,
 }
 
 /** 某个平台对投屏源的支持情况。 */
@@ -75,6 +93,11 @@ sealed interface FrameSourceRequest {
 
     data class Navigation(
         val uri: String = "",
+        val cropConfig: FrameCropConfig = FrameCropConfig.FULL,
+    ) : FrameSourceRequest
+
+    data class ConnectedNavigation(
+        val source: NavigationMirrorSource,
         val cropConfig: FrameCropConfig = FrameCropConfig.FULL,
     ) : FrameSourceRequest
 }

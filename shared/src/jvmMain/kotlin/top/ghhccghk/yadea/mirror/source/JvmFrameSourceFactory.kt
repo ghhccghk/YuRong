@@ -33,7 +33,7 @@ class JvmFrameSourceFactory : FrameSourceFactory {
                 supported = true,
                 reason = "支持导航图片流或视频流地址",
             ),
-        )
+        ) + super.capabilities.filter { it.type == FrameSourceType.CarWith || it.type == FrameSourceType.CarLifePlus }
     }
 
     override fun createCameraSource(): FrameSource =
@@ -68,5 +68,7 @@ class JvmFrameSourceFactory : FrameSourceFactory {
             JavaCvFrameSource.media(request.uri).also {
                 it.updateCropConfig(request.cropConfig)
             }
+
+        is FrameSourceRequest.ConnectedNavigation -> super.createSource(request)
     }
 }

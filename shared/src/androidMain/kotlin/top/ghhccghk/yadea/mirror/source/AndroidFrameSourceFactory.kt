@@ -1,13 +1,23 @@
 package top.ghhccghk.yadea.mirror.source
 
 import android.app.Activity
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.media.MediaCodecList
 import android.media.projection.MediaProjectionManager
 import android.net.Uri
+import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
+import kotlinx.coroutines.flow.MutableSharedFlow
 import top.ghhccghk.yadea.mirror.FrameSource
+import top.ghhccghk.yadea.mirror.FrameSourceCapability
 import top.ghhccghk.yadea.mirror.FrameSourceFactory
+import top.ghhccghk.yadea.mirror.FrameSourceRequest
+import top.ghhccghk.yadea.mirror.FrameSourceType
+import top.ghhccghk.yadea.mirror.NavigationMirrorSource
+import top.ghhccghk.yadea.mirror.source.carlife.CarLifeFrameSource
 
 class AndroidFrameSourceFactory(
     context: Context,
@@ -15,6 +25,89 @@ class AndroidFrameSourceFactory(
 ) : FrameSourceFactory {
 
     private val appContext = context.applicationContext
+    private val activity = context as? Activity
+    private val availabilityChanges = MutableSharedFlow<Unit>(replay = 1)
+    override val navigationAvailabilityChanges = availabilityChanges
+    private val avcDecoderAvailable by lazy {
+        runCatching {
+            MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.any { codec ->
+                !codec.isEncoder && codec.supportedTypes.any { it.equals("video/avc", ignoreCase = true) }
+            }
+        }.getOrDefault(false)
+    }
+
+    init {
+        lifecycleOwner.lifecycle.addObserver(object : DefaultLifecycleObserver {
+            override fun onResume(owner: LifecycleOwner) {
+                availabilityChanges.tryEmit(Unit)
+            }
+        })
+    }
+
+    override val capabilities: List<FrameSourceCapability>
+        get() = FrameSourceType.entries.map { type ->
+            val reason = when (type) {
+                FrameSourceType.CarWith -> unavailableReason(NavigationMirrorSource.CarWith)
+                FrameSourceType.CarLifePlus -> unavailableReason(NavigationMirrorSource.CarLifePlus)
+                else -> null
+            }
+            val detail = reason ?: if (type == FrameSourceType.CarLifePlus && CARLIFE_PACKAGES.none(::packageEnabled)) {
+                "如果系统提供 CarLife+，请手动打开无线连接页"
+            } else null
+            FrameSourceCapability(type, supported = reason == null, reason = detail)
+        }
+
+    override fun createSource(request: FrameSourceRequest): FrameSource {
+        if (request !is FrameSourceRequest.ConnectedNavigation) return super.createSource(request)
+        require(request.source != NavigationMirrorSource.Address)
+        unavailableReason(request.source)?.let { error(it) }
+        return CarLifeFrameSource(system = request.source == NavigationMirrorSource.CarLifePlus).apply {
+            updateCropConfig(request.cropConfig)
+        }
+    }
+
+    override fun openNavigationSource(source: NavigationMirrorSource): String? {
+        val owner = activity ?: return "请在手机投屏页面打开车联来源"
+        unavailableReason(source)?.let { return it }
+        when (source) {
+            NavigationMirrorSource.Address -> return "地址导航无需打开系统车联"
+            NavigationMirrorSource.CarWith -> {
+                val intent = Intent().setComponent(ComponentName(CARWITH_PACKAGE, CARWITH_ACTIVITY))
+                return if (startSystemPage(owner, intent)) null else "无法打开 CarWith，请检查系统车联开关"
+            }
+            NavigationMirrorSource.CarLifePlus -> {
+                if (packageEnabled(SAMSUNG_LINK_PACKAGE)) {
+                    val intent = Intent().setComponent(ComponentName(SAMSUNG_LINK_PACKAGE, SAMSUNG_LIFE_ACTIVITY))
+                    if (startSystemPage(owner, intent)) return null
+                }
+                for (name in CARLIFE_PACKAGES) {
+                    if (!packageEnabled(name)) continue
+                    val intent = appContext.packageManager.getLaunchIntentForPackage(name) ?: continue
+                    if (startSystemPage(owner, intent)) return null
+                }
+                return "请从系统设置打开 CarLife+，进入无线连接并保持等待"
+            }
+        }
+    }
+
+    private fun unavailableReason(source: NavigationMirrorSource): String? = when {
+        source == NavigationMirrorSource.Address -> null
+        !avcDecoderAvailable -> "当前设备没有可用的 H.264 解码器"
+        source == NavigationMirrorSource.CarWith && !packageEnabled(CARWITH_PACKAGE) ->
+            "请安装并启用系统 CarWith"
+        else -> null
+    }
+
+    @Suppress("DEPRECATION")
+    private fun packageEnabled(name: String): Boolean = try {
+        appContext.packageManager.getApplicationInfo(name, 0).enabled
+    } catch (_: PackageManager.NameNotFoundException) {
+        false
+    }
+
+    private fun startSystemPage(owner: Activity, intent: Intent): Boolean = runCatching {
+        owner.startActivity(intent)
+    }.isSuccess
 
     override fun createCameraSource(): FrameSource =
         CameraFrameSource(appContext, lifecycleOwner)
@@ -45,4 +138,18 @@ class AndroidFrameSourceFactory(
 
     override fun createVideoSource(uri: String): FrameSource =
         VideoFrameSource(appContext, Uri.parse(uri))
+
+    private companion object {
+        const val CARWITH_PACKAGE = "com.miui.carlink"
+        const val CARWITH_ACTIVITY = "com.miui.carlink.castfwk.usb.CarlifeAdbActivity"
+        const val SAMSUNG_LINK_PACKAGE = "com.samsung.android.carlink"
+        const val SAMSUNG_LIFE_ACTIVITY = "com.samsung.android.carlink.setting.activity.carlife.CarLifeConnectCarActivity"
+        val CARLIFE_PACKAGES = listOf(
+            SAMSUNG_LINK_PACKAGE,
+            "com.samsung.android.smartcarlink",
+            "com.baidu.carlife.samsung",
+            "com.baidu.carlife.honor",
+            "com.baidu.carlife",
+        )
+    }
 }

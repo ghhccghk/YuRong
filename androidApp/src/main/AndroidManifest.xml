@@ -37,6 +37,15 @@
     <!-- 屏幕录制 -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
 
+    <queries>
+        <package android:name="com.miui.carlink" />
+        <package android:name="com.samsung.android.carlink" />
+        <package android:name="com.samsung.android.smartcarlink" />
+        <package android:name="com.baidu.carlife.samsung" />
+        <package android:name="com.baidu.carlife.honor" />
+        <package android:name="com.baidu.carlife" />
+    </queries>
+
     <application
         android:allowBackup="true"
         android:enableOnBackInvokedCallback="true"

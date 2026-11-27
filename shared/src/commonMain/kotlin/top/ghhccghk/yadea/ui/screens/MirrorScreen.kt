@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -19,14 +20,21 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
-import top.ghhccghk.yadea.mirror.FrameCropConfig
+import top.ghhccghk.yadea.mirror.FrameSourceCapability
+import top.ghhccghk.yadea.mirror.FrameSourceType
+import top.ghhccghk.yadea.mirror.MirrorConnectStage
 import top.ghhccghk.yadea.mirror.MirrorPreviewPanel
 import top.ghhccghk.yadea.mirror.MirrorQualityPreset
 import top.ghhccghk.yadea.mirror.MirrorState
+import top.ghhccghk.yadea.mirror.NavigationMirrorSource
 import top.ghhccghk.yadea.mirror.fmt
-import top.ghhccghk.yadea.mirror.MirrorConnectStage
 
 @Composable
 fun MirrorScreen(
@@ -44,6 +52,8 @@ fun MirrorScreen(
     val mirrorQuality by viewModel.mirrorQuality.collectAsState()
     val selectedSource by viewModel.selectedSource.collectAsState()
     val sourceCapabilities = viewModel.sourceCapabilities
+    val navigationSource by viewModel.navigationMirrorSource.collectAsState()
+    val navigationCapabilities by viewModel.navigationMirrorCapabilities.collectAsState()
     val sourceUri by viewModel.sourceUri.collectAsState()
     val sourceDimensions by viewModel.sourceDimensions.collectAsState()
     val sourcePreviewJpeg by viewModel.sourcePreviewJpeg.collectAsState()
@@ -73,9 +83,24 @@ fun MirrorScreen(
     }
 
     val isMirroring = mirrorState == MirrorState.Running
-    // 平台没有任何可用帧源时，底部启动入口与一键投屏都必须 fail closed，
-    // 避免用户进入一个只能以“失败”结束的流程。
-    val hasSupportedSource = sourceCapabilities.any { it.supported }
+    val sourceLocked = autoConnecting || isMirroring || mirrorState == MirrorState.Negotiating
+    val sourceType = FrameSourceType.entries.getOrNull(selectedSource)
+    val isNavigation = sourceType == FrameSourceType.Navigation
+    val isConnectedNavigation = isNavigation && navigationSource != NavigationMirrorSource.Address
+    val cameraCapability = sourceCapabilities.capability(FrameSourceType.Camera)
+    val screenCapability = sourceCapabilities.capability(FrameSourceType.Screen)
+    val videoCapability = sourceCapabilities.capability(FrameSourceType.Video)
+    val selectedNavigationCapability = navigationCapabilities.capability(navigationSource.frameSourceType)
+    val hasSupportedSource = listOfNotNull(cameraCapability, screenCapability, videoCapability).any { it.supported } ||
+        navigationCapabilities.any { it.supported }
+    val selectedSourceSupported = if (isNavigation) {
+        selectedNavigationCapability?.supported == true
+    } else {
+        sourceCapabilities.capability(sourceType)?.supported == true
+    }
+    val requiresUri = sourceType == FrameSourceType.Video ||
+        (isNavigation && navigationSource == NavigationMirrorSource.Address)
+    val canStartProjection = !sourceLocked && selectedSourceSupported && (!requiresUri || sourceUri.isNotBlank())
     val dimensions = AppDesign.dimensions
 
     // 协商阶段的加载弹窗允许手动关闭，避免长时间等待时界面被完全锁死。
@@ -137,7 +162,7 @@ fun MirrorScreen(
                 ) {
                     AppButton(
                         onClick = { viewModel.startAutoMirror() },
-                        enabled = !autoConnecting && hasSupportedSource,
+                        enabled = canStartProjection,
                         modifier = Modifier.weight(1f),
                     ) {
                         AppText(if (autoConnecting) "建链中…" else "一键投屏")
@@ -262,37 +287,60 @@ fun MirrorScreen(
 
         item {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().selectableGroup(),
                 horizontalArrangement = Arrangement.spacedBy(dimensions.controlSpacing),
             ) {
                 SourceButton(
                     text = "摄像头",
-                    selected = selectedSource == 0,
+                    selected = sourceType == FrameSourceType.Camera,
                     modifier = Modifier.weight(1f),
-                    enabled = sourceCapabilities.supports(0),
-                    reason = sourceCapabilities.reason(0),
-                ) { viewModel.selectSource(0) }
+                    enabled = !sourceLocked && cameraCapability?.supported == true,
+                    reason = cameraCapability?.reason,
+                ) { viewModel.selectSource(FrameSourceType.Camera.ordinal) }
                 SourceButton(
                     text = "屏幕",
-                    selected = selectedSource == 1,
+                    selected = sourceType == FrameSourceType.Screen,
                     modifier = Modifier.weight(1f),
-                    enabled = sourceCapabilities.supports(1),
-                    reason = sourceCapabilities.reason(1),
-                ) { viewModel.selectSource(1) }
+                    enabled = !sourceLocked && screenCapability?.supported == true,
+                    reason = screenCapability?.reason,
+                ) { viewModel.selectSource(FrameSourceType.Screen.ordinal) }
                 SourceButton(
                     text = "视频",
-                    selected = selectedSource == 2,
+                    selected = sourceType == FrameSourceType.Video,
                     modifier = Modifier.weight(1f),
-                    enabled = sourceCapabilities.supports(2),
-                    reason = sourceCapabilities.reason(2),
+                    enabled = !sourceLocked && videoCapability?.supported == true,
+                    reason = videoCapability?.reason,
                 ) { viewModel.chooseVideoSource() }
                 SourceButton(
                     text = "导航",
-                    selected = selectedSource == 3,
+                    selected = isNavigation,
                     modifier = Modifier.weight(1f),
-                    enabled = sourceCapabilities.supports(3),
-                    reason = sourceCapabilities.reason(3),
-                ) { viewModel.selectSource(3) }
+                    enabled = !sourceLocked,
+                ) { viewModel.selectSource(FrameSourceType.Navigation.ordinal) }
+            }
+        }
+
+        if (isNavigation) {
+            item {
+                NavigationSourceSelector(
+                    source = navigationSource,
+                    capabilities = navigationCapabilities,
+                    sourceUri = sourceUri,
+                    enabled = !sourceLocked,
+                    onSourceSelected = viewModel::selectNavigationMirrorSource,
+                    onAddressChanged = viewModel::updateSourceUri,
+                )
+            }
+        }
+
+        if (isConnectedNavigation) {
+            item(key = navigationSource) {
+                NavigationPreviewSection(
+                    viewModel = viewModel,
+                    source = navigationSource,
+                    supported = selectedSourceSupported,
+                    sourceLocked = sourceLocked,
+                )
             }
         }
 
@@ -336,21 +384,23 @@ fun MirrorScreen(
             }
         }
 
-        if (selectedSource == 2 || selectedSource == 3) {
+        if (sourceType == FrameSourceType.Video) {
             item {
-                AppSection(title = if (selectedSource == 2) "视频源" else "导航源") {
+                AppSection(title = "视频源") {
                     AppTextField(
                         value = sourceUri,
                         onValueChange = viewModel::updateSourceUri,
-                        label = if (selectedSource == 2) "视频文件或网络地址" else "导航图片流或视频地址",
+                        label = "视频文件或网络地址",
+                        enabled = !sourceLocked,
                         modifier = Modifier.fillMaxWidth().padding(
                             horizontal = dimensions.itemHorizontalPadding,
                             vertical = dimensions.compactSpacing,
                         ),
                     )
-                    if (selectedSource == 2 && viewModel.canPickVideoSource) {
+                    if (viewModel.canPickVideoSource) {
                         AppButton(
                             onClick = viewModel::chooseVideoSource,
+                            enabled = !sourceLocked,
                             modifier = Modifier.fillMaxWidth().padding(
                                 horizontal = dimensions.itemHorizontalPadding,
                                 vertical = dimensions.itemVerticalPadding,
@@ -413,9 +463,7 @@ fun MirrorScreen(
                             )
                         },
                         modifier = Modifier.weight(1f).height(56.dp),
-                        enabled = hasSupportedSource &&
-                            targetHost.isNotEmpty() &&
-                            (selectedSource != 2 && selectedSource != 3 || sourceUri.isNotEmpty()),
+                        enabled = canStartProjection && targetHost.isNotBlank(),
                     ) {
                         AppText("▶ 开始投屏", style = AppDesign.typography.button)
                     }
@@ -431,6 +479,137 @@ fun MirrorScreen(
         onDismissRequest = { loadingDialogDismissed = true },
     )
 }
+
+@Composable
+private fun NavigationSourceSelector(
+    source: NavigationMirrorSource,
+    capabilities: List<FrameSourceCapability>,
+    sourceUri: String,
+    enabled: Boolean,
+    onSourceSelected: (NavigationMirrorSource) -> Unit,
+    onAddressChanged: (String) -> Unit,
+) {
+    val dimensions = AppDesign.dimensions
+    val sources = NavigationMirrorSource.entries
+    AppSection(title = "导航源") {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(
+                horizontal = dimensions.itemHorizontalPadding,
+                vertical = dimensions.itemVerticalPadding,
+            ),
+            verticalArrangement = Arrangement.spacedBy(dimensions.compactSpacing),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth().selectableGroup(),
+                horizontalArrangement = Arrangement.spacedBy(dimensions.controlSpacing),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                sources.forEach { option ->
+                    val selected = source == option
+                    AppFilterChip(
+                        label = option.label,
+                        selected = selected,
+                        enabled = enabled && capabilities.capability(option.frameSourceType)?.supported == true,
+                        onClick = { if (!selected) onSourceSelected(option) },
+                        modifier = Modifier.weight(1f).semantics {
+                            this.selected = selected
+                            role = Role.RadioButton
+                        },
+                    )
+                }
+            }
+            sources.forEach { option ->
+                val capability = capabilities.capability(option.frameSourceType)
+                if (capability?.supported != true || (source == option && capability.reason != null)) {
+                    AppText(
+                        text = "${option.label}：${capability?.reason ?: "当前平台不支持此来源"}",
+                        style = AppDesign.typography.summary,
+                        color = AppDesign.colors.onSurfaceVariant,
+                    )
+                }
+            }
+            if (source == NavigationMirrorSource.Address &&
+                capabilities.capability(source.frameSourceType)?.supported == true
+            ) {
+                AppTextField(
+                    value = sourceUri,
+                    onValueChange = onAddressChanged,
+                    label = "导航图片流或视频地址",
+                    enabled = enabled,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun NavigationPreviewSection(
+    viewModel: AppViewModel,
+    source: NavigationMirrorSource,
+    supported: Boolean,
+    sourceLocked: Boolean,
+) {
+    val active by viewModel.navigationMirrorActive.collectAsState()
+    val status by viewModel.navigationMirrorStatus.collectAsState()
+    val dimensions = AppDesign.dimensions
+    AppSection(title = "手机导航预览") {
+        AppListRow(
+            title = source.label,
+            summary = status.ifBlank {
+                when {
+                    active -> "等待导航画面"
+                    source == NavigationMirrorSource.CarLifePlus -> "请打开系统 CarLife+ 的无线连接页并保持等待。"
+                    else -> "开始预览后，按系统提示连接 CarWith。"
+                }
+            }.takeIf { supported || status.isNotBlank() },
+        )
+        if (supported || active) {
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(
+                    horizontal = dimensions.itemHorizontalPadding,
+                    vertical = dimensions.itemVerticalPadding,
+                ),
+                verticalArrangement = Arrangement.spacedBy(dimensions.controlSpacing),
+            ) {
+                AppButton(
+                    onClick = if (active) viewModel::stopNavigationPreview else viewModel::startNavigationPreview,
+                    enabled = !sourceLocked,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    AppText(if (active) "停止手机预览" else "开始手机预览")
+                }
+                AppOutlinedButton(
+                    onClick = viewModel::openNavigationMirrorSource,
+                    enabled = supported,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    AppText("打开系统 ${source.label}")
+                }
+            }
+            NavigationPreviewSurface(viewModel)
+        }
+    }
+}
+
+@Composable
+private fun NavigationPreviewSurface(viewModel: AppViewModel) {
+    val preview by viewModel.navigationMirrorPreview.collectAsState()
+    preview?.let {
+        CarLifeTouchPanel(
+            preview = it,
+            onTouch = viewModel::sendNavigationMirrorTouch,
+            modifier = Modifier.padding(horizontal = AppDesign.dimensions.itemHorizontalPadding),
+        )
+    }
+}
+
+private val NavigationMirrorSource.label: String
+    get() = when (this) {
+        NavigationMirrorSource.Address -> "地址"
+        NavigationMirrorSource.CarWith -> "CarWith"
+        NavigationMirrorSource.CarLifePlus -> "CarLife+"
+    }
 
 @Composable
 fun StatItem(label: String, value: String) {
@@ -451,7 +630,11 @@ fun SourceButton(
 ) {
     AppCard(
         onClick = if (enabled) onClick else null,
-        modifier = modifier,
+        modifier = modifier.semantics {
+            role = Role.RadioButton
+            this.selected = selected
+            if (!enabled) disabled()
+        },
         containerColor = if (selected) AppDesign.colors.primaryContainer else AppDesign.colors.surfaceVariant,
     ) {
         Column(
@@ -473,25 +656,8 @@ fun SourceButton(
     }
 }
 
-private fun List<top.ghhccghk.yadea.mirror.FrameSourceCapability>.supports(index: Int): Boolean {
-    val type = when (index) {
-        0 -> top.ghhccghk.yadea.mirror.FrameSourceType.Camera
-        1 -> top.ghhccghk.yadea.mirror.FrameSourceType.Screen
-        2 -> top.ghhccghk.yadea.mirror.FrameSourceType.Video
-        else -> top.ghhccghk.yadea.mirror.FrameSourceType.Navigation
-    }
-    return firstOrNull { it.type == type }?.supported ?: false
-}
-
-private fun List<top.ghhccghk.yadea.mirror.FrameSourceCapability>.reason(index: Int): String? {
-    val type = when (index) {
-        0 -> top.ghhccghk.yadea.mirror.FrameSourceType.Camera
-        1 -> top.ghhccghk.yadea.mirror.FrameSourceType.Screen
-        2 -> top.ghhccghk.yadea.mirror.FrameSourceType.Video
-        else -> top.ghhccghk.yadea.mirror.FrameSourceType.Navigation
-    }
-    return firstOrNull { it.type == type }?.reason
-}
+private fun List<FrameSourceCapability>.capability(type: FrameSourceType?): FrameSourceCapability? =
+    firstOrNull { it.type == type }
 
 internal fun formatBytes(bytes: Long): String {
     return when {
