@@ -1,5 +1,6 @@
 package top.ghhccghk.yadea.mirror.source.carlife
 
+import android.content.Context
 import android.graphics.Bitmap
 import android.os.SystemClock
 import android.util.Log
@@ -25,9 +26,15 @@ import top.ghhccghk.yadea.mirror.NavigationMirrorPreview
 import top.ghhccghk.yadea.mirror.NavigationMirrorTouchAction
 import top.ghhccghk.yadea.mirror.PlatformBitmap
 
-internal class CarLifeFrameSource(private val system: Boolean) : NavigationMirrorFrameSource {
+internal class CarLifeFrameSource(
+    context: Context,
+    private val system: Boolean,
+    private val onDisplayReconnect: (() -> Unit)? = null,
+) : NavigationMirrorFrameSource {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val transport = CarLifeTransport(system, SOURCE_WIDTH, SOURCE_HEIGHT, SOURCE_FPS)
+    private val audio = CarLifeAudioPlayer(context)
+    override val navigationAudioControl get() = audio
+    private val transport = CarLifeTransport(system, SOURCE_WIDTH, SOURCE_HEIGHT, SOURCE_FPS, audio)
     private val frameSignal = Channel<Unit>(Channel.CONFLATED)
     private val lock = Any()
     private val queued = ArrayDeque<CarLifeVideoPacket>()
@@ -64,7 +71,7 @@ internal class CarLifeFrameSource(private val system: Boolean) : NavigationMirro
             scope.launch { decodeFrames(onFrame) }
             transportJob = scope.launch {
                 try {
-                    transport.run(::acceptPacket, ::resetSurface, ::publishStatus)
+                    transport.run(::acceptPacket, ::resetSurface, ::publishStatus, onDisplayReconnect = onDisplayReconnect)
                     fail("车联会话已结束，请重新打开车联来源")
                 } catch (cancelled: CancellationException) {
                     throw cancelled
@@ -85,7 +92,9 @@ internal class CarLifeFrameSource(private val system: Boolean) : NavigationMirro
     }
 
     override fun updateTargetSize(width: Int, height: Int) {
-        if (width > 0 && height > 0) targetDimensions = FrameSourceDimensions(width, height)
+        if (width < 2 || height < 2) return
+        targetDimensions = FrameSourceDimensions(width, height)
+        transport.updateDisplay(width, height)
     }
 
     override fun updateCropConfig(config: FrameCropConfig) {
@@ -148,6 +157,7 @@ internal class CarLifeFrameSource(private val system: Boolean) : NavigationMirro
             clearSurface()
         }
         transport.close()
+        audio.close()
         scope.cancel()
         frameSignal.close()
     }

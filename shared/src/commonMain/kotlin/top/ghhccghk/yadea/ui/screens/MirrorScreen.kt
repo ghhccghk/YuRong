@@ -35,6 +35,7 @@ import top.ghhccghk.yadea.mirror.MirrorQualityPreset
 import top.ghhccghk.yadea.mirror.MirrorState
 import top.ghhccghk.yadea.mirror.NavigationMirrorSource
 import top.ghhccghk.yadea.mirror.fmt
+import top.ghhccghk.yadea.ui.components.NavigationMirrorAudioPanel
 
 @Composable
 fun MirrorScreen(
@@ -588,6 +589,18 @@ private fun NavigationPreviewSection(
                 }
             }
             NavigationPreviewSurface(viewModel)
+            val audio by viewModel.navigationMirrorAudio.collectAsState()
+            audio?.let { control ->
+                val state by control.state.collectAsState()
+                NavigationMirrorAudioPanel(
+                    state = state,
+                    onSelectOutput = control::selectOutput,
+                    modifier = Modifier.fillMaxWidth().padding(
+                        horizontal = dimensions.itemHorizontalPadding,
+                        vertical = dimensions.itemVerticalPadding,
+                    ),
+                )
+            }
         }
     }
 }

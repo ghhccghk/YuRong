@@ -384,7 +384,9 @@ class MainActivity : ComponentActivity() {
             timestampProvider = { System.currentTimeMillis() },
             catalogPackageTransport = AndroidInstrumentCatalogPackageTransport(),
         )
-        val frameSourceFactory = AndroidFrameSourceFactory(this, this)
+        val frameSourceFactory = AndroidFrameSourceFactory(this, this) { source, onServiceLost ->
+            NavigationProjectionService.start(applicationContext, source, onServiceLost)
+        }
         val permissionChecker = AndroidPermissionChecker(this)
         val screenCaptureAuthorizer: ScreenCaptureAuthorizer = AndroidScreenCaptureAuthorizer(this)
         val mediaSourcePicker: MediaSourcePicker = AndroidMediaSourcePicker(this)

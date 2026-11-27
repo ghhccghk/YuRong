@@ -214,6 +214,7 @@ class AppViewModel(
     val navigationMirrorPreview = navigationSession.frames
     val navigationMirrorStatus = navigationSession.message
     val navigationMirrorActive = navigationSession.running
+    val navigationMirrorAudio = navigationSession.audio
 
     init {
         debug("AppViewModel 初始化, p2pManager=${if (p2pManager != null) "OK" else "NULL"}")

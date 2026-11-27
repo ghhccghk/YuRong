@@ -26,6 +26,8 @@ internal class NavigationMirrorSession(
     val message = status.asStateFlow()
     private val active = MutableStateFlow(false)
     val running = active.asStateFlow()
+    private val audioControl = MutableStateFlow<NavigationMirrorAudioControl?>(null)
+    val audio = audioControl.asStateFlow()
 
     @Volatile var source: NavigationMirrorFrameSource? = null
         private set
@@ -73,6 +75,7 @@ internal class NavigationMirrorSession(
         }
 
         source = created
+        audioControl.value = created.navigationAudioControl
         active.value = true
         status.value = created.navigationStatus.value
         created.onFailure { detail -> scope.launch { failed(created, detail) } }
@@ -119,6 +122,7 @@ internal class NavigationMirrorSession(
         workers.forEach(Job::cancel)
         workers = emptyList()
         active.value = false
+        audioControl.value = null
         preview.value = null
         status.value = message
         current?.release()

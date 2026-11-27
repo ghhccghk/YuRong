@@ -21,6 +21,7 @@ data class NavigationMirrorPreview(
 interface NavigationMirrorFrameSource : FrameSource {
     val navigationPreview: StateFlow<NavigationMirrorPreview?>
     val navigationStatus: StateFlow<String>
+    val navigationAudioControl: NavigationMirrorAudioControl? get() = null
 
     /** The phone screen can run before a vehicle is connected. Only request vehicle frames while sending. */
     fun setProjectionEnabled(enabled: Boolean)

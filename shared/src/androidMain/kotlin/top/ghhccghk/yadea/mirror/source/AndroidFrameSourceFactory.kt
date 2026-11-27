@@ -9,20 +9,29 @@ import android.media.MediaCodecList
 import android.media.projection.MediaProjectionManager
 import android.net.Uri
 import androidx.lifecycle.DefaultLifecycleObserver
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.flow.MutableSharedFlow
 import top.ghhccghk.yadea.mirror.FrameSource
 import top.ghhccghk.yadea.mirror.FrameSourceCapability
 import top.ghhccghk.yadea.mirror.FrameSourceFactory
 import top.ghhccghk.yadea.mirror.FrameSourceRequest
 import top.ghhccghk.yadea.mirror.FrameSourceType
+import top.ghhccghk.yadea.mirror.NavigationMirrorFrameSource
 import top.ghhccghk.yadea.mirror.NavigationMirrorSource
+import top.ghhccghk.yadea.mirror.PlatformBitmap
 import top.ghhccghk.yadea.mirror.source.carlife.CarLifeFrameSource
 
 class AndroidFrameSourceFactory(
     context: Context,
-    private val lifecycleOwner: LifecycleOwner
+    private val lifecycleOwner: LifecycleOwner,
+    private val startNavigationForeground: (NavigationMirrorSource, (String) -> Unit) -> NavigationForegroundLease,
 ) : FrameSourceFactory {
+
+    interface NavigationForegroundLease : AutoCloseable {
+        suspend fun awaitReady()
+    }
 
     private val appContext = context.applicationContext
     private val activity = context as? Activity
@@ -61,8 +70,30 @@ class AndroidFrameSourceFactory(
         if (request !is FrameSourceRequest.ConnectedNavigation) return super.createSource(request)
         require(request.source != NavigationMirrorSource.Address)
         unavailableReason(request.source)?.let { error(it) }
-        return CarLifeFrameSource(system = request.source == NavigationMirrorSource.CarLifePlus).apply {
+        lateinit var frameSource: CarLifeFrameSource
+        val reconnect = activity?.takeIf { request.source == NavigationMirrorSource.CarWith }?.let { owner ->
+            {
+                owner.runOnUiThread {
+                    if (frameSource.isRunning && !owner.isFinishing && !owner.isDestroyed &&
+                        lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+                    ) {
+                        openNavigationSource(request.source)
+                    }
+                }
+            }
+        }
+        frameSource = CarLifeFrameSource(
+            system = request.source == NavigationMirrorSource.CarLifePlus,
+            context = appContext,
+            onDisplayReconnect = reconnect,
+        ).apply {
             updateCropConfig(request.cropConfig)
+        }
+        return try {
+            ForegroundNavigationFrameSource(frameSource) { lost -> startNavigationForeground(request.source, lost) }
+        } catch (error: Exception) {
+            frameSource.release()
+            throw error
         }
     }
 
@@ -151,5 +182,57 @@ class AndroidFrameSourceFactory(
             "com.baidu.carlife.honor",
             "com.baidu.carlife",
         )
+    }
+}
+
+private class ForegroundNavigationFrameSource(
+    private val delegate: NavigationMirrorFrameSource,
+    startForeground: ((String) -> Unit) -> AndroidFrameSourceFactory.NavigationForegroundLease,
+) : NavigationMirrorFrameSource by delegate {
+    private val closed = AtomicBoolean()
+    @Volatile private var failureHandler: ((String) -> Unit)? = null
+
+    // Request while the initiating Activity is visible, before opening the system car-link page.
+    private val foreground = startForeground(::fail)
+
+    init {
+        delegate.onFailure(::fail)
+    }
+
+    override suspend fun start(onFrame: (PlatformBitmap) -> Unit) {
+        try {
+            foreground.awaitReady()
+            delegate.start(onFrame)
+        } catch (error: Exception) {
+            release()
+            throw error
+        }
+    }
+
+    override fun onFailure(handler: (String) -> Unit) {
+        failureHandler = handler
+    }
+
+    override fun stop() = release()
+
+    override fun release() {
+        if (closed.compareAndSet(false, true)) closeResources()
+    }
+
+    private fun fail(detail: String) {
+        if (!closed.compareAndSet(false, true)) return
+        try {
+            closeResources()
+        } finally {
+            failureHandler?.invoke(detail)
+        }
+    }
+
+    private fun closeResources() {
+        try {
+            delegate.release()
+        } finally {
+            foreground.close()
+        }
     }
 }

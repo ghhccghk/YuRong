@@ -22,7 +22,7 @@ internal enum class CarLifeVersion(val major: Int, val minor: Int) {
 
 internal class CarLifeHandshake(
     private val version: CarLifeVersion,
-    private val canvas: CarLifeCanvas,
+    private val display: () -> CarLifeCanvas,
     private val fps: Int,
     private val receiverAddress: String,
     private val send: (Int, ByteArray) -> Unit,
@@ -43,6 +43,8 @@ internal class CarLifeHandshake(
     private var encryptionReady = false
     private var initSent = false
     private var startSent = false
+    var requestedCanvas: CarLifeCanvas? = null
+        private set
 
     @Volatile var authenticatedExchangeSeen = false
         private set
@@ -115,6 +117,7 @@ internal class CarLifeHandshake(
         featureDeadlineMs = Long.MAX_VALUE
         initSent = false
         startSent = false
+        requestedCanvas = null
         advanceVideoNegotiation()
     }
 
@@ -123,6 +126,9 @@ internal class CarLifeHandshake(
     fun encrypt(bytes: ByteArray) = crypt(bytes, Cipher.ENCRYPT_MODE)
 
     fun decrypt(bytes: ByteArray) = crypt(bytes, Cipher.DECRYPT_MODE)
+
+    val encryptedAudioReady: Boolean
+        get() = version.encrypted && proofVerified && admitted && encryptionReady
 
     fun destroy() {
         aesKey?.fill(0)
@@ -174,6 +180,7 @@ internal class CarLifeHandshake(
                 string(5, abis.firstOrNull().orEmpty())
                 string(6, abis.getOrNull(1) ?: abis.firstOrNull().orEmpty())
                 string(7, RECEIVER_NAME)
+                val canvas = display()
                 string(8, "${canvas.width}x${canvas.height}")
             }
             string(13, RECEIVER_NAME)
@@ -304,11 +311,13 @@ internal class CarLifeHandshake(
             CarLifeVersion.Plain32 -> featuresSent && admitted
         }
         if (canInit && !initSent) {
+            val canvas = display()
             write(CarLifeWire.VIDEO_INIT, carLifeProto {
                 int(1, canvas.width)
                 int(2, canvas.height)
                 int(3, fps)
             })
+            requestedCanvas = canvas
             initSent = true
         }
     }

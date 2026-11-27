@@ -1,6 +1,7 @@
 package top.ghhccghk.yadea.mirror.source.carlife
 
 import android.os.SystemClock
+import android.util.Log
 import java.io.IOException
 import java.net.ConnectException
 import java.net.SocketTimeoutException
@@ -24,9 +25,15 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
-internal class CarLifeTransport(system: Boolean, width: Int, height: Int, fps: Int) {
+internal class CarLifeTransport(
+    system: Boolean,
+    width: Int,
+    height: Int,
+    fps: Int,
+    private val audio: CarLifeAudioPlayer? = null,
+) {
     private val system = system
-    private val canvas = CarLifeCanvas.requested(width, height)
+    @Volatile private var display = CarLifeCanvas.requested(width, height)
     private val fps = fps.also { require(it in 1..120) { "CarLife 帧率无效" } }
     private val source = if (system) "CarLife+" else "CarWith"
     private val started = AtomicBoolean()
@@ -48,6 +55,13 @@ internal class CarLifeTransport(system: Boolean, width: Int, height: Int, fps: I
         currentRound?.requestKeyFrame()
     }
 
+    fun updateDisplay(width: Int, height: Int) {
+        val next = CarLifeCanvas.requested(width, height)
+        if (display == next) return
+        display = next
+        currentRound?.wake()
+    }
+
     fun close() {
         stopped.complete(Unit)
         currentRound?.wake()
@@ -57,6 +71,7 @@ internal class CarLifeTransport(system: Boolean, width: Int, height: Int, fps: I
         onVideo: (CarLifeVideoPacket) -> Unit,
         onReset: () -> Unit,
         onStatus: (String) -> Unit,
+        onDisplayReconnect: (() -> Unit)? = null,
     ) = withContext(Dispatchers.IO) {
         check(started.compareAndSet(false, true)) { "CarLife 传输已经启动" }
         if (stopped.isCompleted) return@withContext
@@ -78,8 +93,10 @@ internal class CarLifeTransport(system: Boolean, width: Int, height: Int, fps: I
                     val round = Round(this, version, onVideo, onReset, ::status)
                     currentRound = round
                     var retryMessage: String? = null
+                    var displayChanged = false
                     try {
                         round.run()
+                        displayChanged = round.reopenForDisplay
                     } catch (failure: RoundFailure) {
                         if (failure.refused) selection.commandRefused()
                         if (round.commandStarted) selection.roundEnded(round.evidence(), failure.reason)
@@ -96,7 +113,16 @@ internal class CarLifeTransport(system: Boolean, width: Int, height: Int, fps: I
                             currentRound = null
                         }
                     }
-                    retryMessage?.let(::status)
+                    retryMessage?.let { message ->
+                        if (round.commandStarted && message != lastStatus) Log.i("CarLifeSession", message)
+                        status(message)
+                    }
+                    if (displayChanged && !stopped.isCompleted) {
+                        status("$source 正在按仪表尺寸 ${display.width}×${display.height} 重新连接")
+                        withTimeoutOrNull(SECONDARY_RETRY) { stopped.await() }
+                        if (!stopped.isCompleted && !system) onDisplayReconnect?.invoke()
+                        continue
+                    }
                     if (!stopped.isCompleted) withTimeoutOrNull(selection.delayMs()) { stopped.await() }
                 }
             }
@@ -141,6 +167,10 @@ internal class CarLifeTransport(system: Boolean, width: Int, height: Int, fps: I
         private var rsaJob: Job? = null
         private val rsaResult = AtomicReference<Result<KeyPair>?>(null)
         private var videoReader = CarLifeFrameReader(media = true)
+        private val audioReaders = CarLifeAudioLane.entries.map {
+            CarLifeAudioReceiver(it, audio)
+        }
+        private var mediaStarted = false
         private var video = CarLifeVideo()
         private var videoCanvas: CarLifeCanvas? = null
         private var revision: Int? = null
@@ -154,12 +184,15 @@ internal class CarLifeTransport(system: Boolean, width: Int, height: Int, fps: I
         private var videoStartAt: Long? = null
         var commandStarted = false
             private set
+        var reopenForDisplay = false
+            private set
 
-        private val handshake = CarLifeHandshake(version, canvas, fps, receiverAddress) { kind, body ->
+        private val handshake = CarLifeHandshake(version, { display }, fps, receiverAddress) { kind, body ->
             val command = checkNotNull(channels[CarLifeChannel.Command])
             val epoch = videoEpoch
             command.send(CarLifeWire.command(kind, body), now()) {
                 if (kind == CarLifeWire.VIDEO_START && videoEpoch == epoch) {
+                    mediaStarted = true
                     videoStartAt = now()
                     keyFrameAt = now() + KEY_FRAME_INTERVAL
                     pendingKeyFrame.set(true)
@@ -197,6 +230,7 @@ internal class CarLifeTransport(system: Boolean, width: Int, height: Int, fps: I
                 }
                 if (commandStarted && command != null) {
                     checkStartupDeadline(now)
+                    if (applyDisplayChange(command)) return
                     doOnLane(command) {
                         processCommands()
                         handshake.onClock()
@@ -281,6 +315,32 @@ internal class CarLifeTransport(system: Boolean, width: Int, height: Int, fps: I
             if (lane == CarLifeChannel.Control) refreshTouch()
         }
 
+        private fun applyDisplayChange(command: CarLifeSocket): Boolean {
+            val target = display
+            val actual = videoCanvas ?: return false
+            if (videoStartAt == null || handshake.requestedCanvas == target || actual == target) return false
+            if (version.encrypted) {
+                // A new encrypted CMD round can request different dimensions without reusing the old encoder.
+                reopenForDisplay = true
+                return true
+            }
+
+            doOnLane(command) {
+                retireTouch()
+                videoEpoch++
+                videoStartAt = null
+                videoCanvas = null
+                pictureSinceStart = false
+                revision = null
+                video = CarLifeVideo()
+                handshakeAt = now()
+                resetConsumer()
+                status("$source ${version.label} 正在请求仪表尺寸 ${target.width}×${target.height}")
+                handshake.reconfigureVideo()
+            }
+            return false
+        }
+
         private fun handleSelectedChannels() {
             val selected = selector.selectedKeys().toList()
             selector.selectedKeys().clear()
@@ -313,7 +373,12 @@ internal class CarLifeTransport(system: Boolean, width: Int, height: Int, fps: I
                     processCommands()
                 }
                 CarLifeChannel.Video -> videoReader.accept(readBuffer, ::readVideo)
-                // These lanes are required or probed by the source even for video-only use.
+                CarLifeChannel.Media, CarLifeChannel.Tts -> {
+                    val lane = if (socket.lane == CarLifeChannel.Media) CarLifeAudioLane.Media else CarLifeAudioLane.Tts
+                    val ready = if (version.encrypted) handshake.encryptedAudioReady else mediaStarted
+                    audioReaders[lane.ordinal].read(readBuffer, ready, handshake::decrypt)
+                }
+                // Voice and data channels remain open for compatibility with the phone.
                 else -> Unit
             }
         }
@@ -333,6 +398,8 @@ internal class CarLifeTransport(system: Boolean, width: Int, height: Int, fps: I
                 commandBytes -= CarLifeWire.COMMAND_HEADER + command.payload.size
                 val actualCanvas = handshake.receive(command.kind, command.payload, rsa) ?: continue
                 videoCanvas = actualCanvas
+                val requested = handshake.requestedCanvas
+                Log.i("CarLifeDisplay", "$source ${version.label} 请求 ${requested?.width}×${requested?.height}，手机确认 ${actualCanvas.width}×${actualCanvas.height}")
             }
         }
 
@@ -381,7 +448,11 @@ internal class CarLifeTransport(system: Boolean, width: Int, height: Int, fps: I
             val actualCanvas = videoCanvas ?: return
             if (touchInput == null && pictureSinceStart && channels[CarLifeChannel.Control]?.connected == true) {
                 touchInput = CarLifeTouchInput(actualCanvas, "$source ${version.label}")
-                status("$source ${version.label} 画面和触控通道已就绪")
+                val requested = handshake.requestedCanvas
+                val dimensions = "${actualCanvas.width}×${actualCanvas.height}"
+                val detail = if (requested == actualCanvas || requested == null) dimensions
+                else "$dimensions（请求 ${requested.width}×${requested.height}）"
+                status("$source ${version.label} 画面和触控已就绪 · $detail")
             }
         }
 
@@ -435,6 +506,11 @@ internal class CarLifeTransport(system: Boolean, width: Int, height: Int, fps: I
 
         private fun channelFailure(lane: CarLifeChannel, wasConnected: Boolean, failure: IOException) {
             channels.remove(lane)?.close()
+            when (lane) {
+                CarLifeChannel.Media -> audioReaders[CarLifeAudioLane.Media.ordinal].reset()
+                CarLifeChannel.Tts -> audioReaders[CarLifeAudioLane.Tts.ordinal].reset()
+                else -> Unit
+            }
             attempted[lane.ordinal] = true
             val isCommand = lane == CarLifeChannel.Command
             if (isCommand || !system || (wasConnected && version.encrypted && handshake.authenticatedExchangeSeen)) {
@@ -471,6 +547,7 @@ internal class CarLifeTransport(system: Boolean, width: Int, height: Int, fps: I
 
         override fun close() {
             try {
+                audioReaders.forEach(CarLifeAudioReceiver::reset)
                 runCatching { retireTouch() }
                 channels.values.forEach { it.close() }
                 channels.clear()
