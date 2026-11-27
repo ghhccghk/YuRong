@@ -2,19 +2,20 @@ package top.ghhccghk.yadea.ui
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.PointerEvent
 import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.PointerId
+import androidx.compose.ui.input.pointer.changedToDown
+import androidx.compose.ui.node.ModifierNodeElement
+import androidx.compose.ui.node.PointerInputModifierNode
+import androidx.compose.ui.platform.InspectorInfo
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -28,62 +29,21 @@ import top.ghhccghk.yadea.mirror.NavigationMirrorPreview
 import top.ghhccghk.yadea.mirror.NavigationMirrorTouchAction
 
 private val MaxNavigationPreviewHeight = 360.dp
+private typealias NavigationTouchCallback = (Long, NavigationMirrorTouchAction, Int, Int) -> Unit
 
 @Composable
 internal fun CarLifeTouchPanel(
     preview: NavigationMirrorPreview,
-    onTouch: (surfaceId: Long, action: NavigationMirrorTouchAction, x: Int, y: Int) -> Unit,
+    onTouch: NavigationTouchCallback,
     modifier: Modifier = Modifier,
 ) {
     val source = preview.dimensions
     if (source.width <= 0 || source.height <= 0) return
     val imageSize = IntSize(preview.image.width, preview.image.height)
 
-    val sendTouch by rememberUpdatedState(onTouch)
     val focused = LocalWindowInfo.current.isWindowFocused
     val inputModifier = if (preview.acceptsTouch && focused) {
-        val surfaceId = preview.surfaceId
-        Modifier.pointerInput(surfaceId, source, imageSize) {
-            awaitEachGesture {
-                // Claim a gesture inside the image before the enclosing LazyColumn can scroll it.
-                val down = awaitFirstDown(pass = PointerEventPass.Initial)
-                val gestureSize = size
-                val bounds = navigationCanvasBounds(gestureSize, imageSize)
-                if (down.position.x < bounds.left || down.position.x >= bounds.right ||
-                    down.position.y < bounds.top || down.position.y >= bounds.bottom
-                ) {
-                    return@awaitEachGesture
-                }
-
-                var lastPosition = bounds.toSourcePixels(down.position, source)
-                var released = false
-                down.consume()
-                try {
-                    sendTouch(surfaceId, NavigationMirrorTouchAction.Down, lastPosition.x, lastPosition.y)
-                    while (true) {
-                        val event = awaitPointerEvent(PointerEventPass.Initial)
-                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                        // Compose reports platform cancellation as a consumed release.
-                        if (change.isConsumed || size != gestureSize) break
-                        val position = bounds.toSourcePixels(change.position, source)
-                        event.changes.forEach { it.consume() }
-                        if (!change.pressed) {
-                            sendTouch(surfaceId, NavigationMirrorTouchAction.Up, position.x, position.y)
-                            released = true
-                            break
-                        }
-                        if (position != lastPosition) {
-                            sendTouch(surfaceId, NavigationMirrorTouchAction.Move, position.x, position.y)
-                            lastPosition = position
-                        }
-                    }
-                } finally {
-                    if (!released) {
-                        sendTouch(surfaceId, NavigationMirrorTouchAction.Cancel, lastPosition.x, lastPosition.y)
-                    }
-                }
-            }
-        }
+        NavigationTouchInput(preview.surfaceId, source, imageSize, onTouch)
     } else {
         Modifier
     }
@@ -107,6 +67,94 @@ internal fun CarLifeTouchPanel(
                 )
             }
         }
+    }
+}
+
+private data class NavigationTouchInput(
+    val surfaceId: Long,
+    val source: FrameSourceDimensions,
+    val imageSize: IntSize,
+    val onTouch: NavigationTouchCallback,
+) : ModifierNodeElement<NavigationTouchNode>() {
+    override fun create() = NavigationTouchNode(this)
+
+    override fun update(node: NavigationTouchNode) {
+        node.update(this)
+    }
+
+    override fun InspectorInfo.inspectableProperties() {
+        name = "navigationTouch"
+    }
+}
+
+private class NavigationTouchNode(private var input: NavigationTouchInput) :
+    Modifier.Node(), PointerInputModifierNode {
+    private data class Gesture(
+        val pointerId: PointerId,
+        val panelSize: IntSize,
+        val imageBounds: IntRect,
+        var lastPosition: IntOffset,
+    )
+
+    private var gesture: Gesture? = null
+
+    fun update(next: NavigationTouchInput) {
+        // A new video frame or callback does not interrupt the gesture.
+        if (input.surfaceId != next.surfaceId || input.source != next.source || input.imageSize != next.imageSize) {
+            onCancelPointerInput()
+        }
+        input = next
+    }
+
+    override fun onPointerEvent(pointerEvent: PointerEvent, pass: PointerEventPass, bounds: IntSize) {
+        // Claim the image gesture before its enclosing LazyColumn handles scrolling.
+        if (pass != PointerEventPass.Initial) return
+        val changes = pointerEvent.changes
+        val active = gesture
+        if (active == null) {
+            if (changes.any { it.previousPressed }) return
+            val down = changes.firstOrNull { it.changedToDown() } ?: return
+            val imageBounds = navigationCanvasBounds(bounds, input.imageSize)
+            if (down.position.x < imageBounds.left || down.position.x >= imageBounds.right ||
+                down.position.y < imageBounds.top || down.position.y >= imageBounds.bottom
+            ) return
+
+            val position = imageBounds.toSourcePixels(down.position, input.source)
+            gesture = Gesture(down.id, bounds, imageBounds, position)
+            changes.forEach { it.consume() }
+            send(NavigationMirrorTouchAction.Down, position)
+            return
+        }
+
+        val change = changes.firstOrNull { it.id == active.pointerId } ?: return
+        changes.forEach { it.consume() }
+        if (bounds != active.panelSize) {
+            onCancelPointerInput()
+            return
+        }
+        val position = active.imageBounds.toSourcePixels(change.position, input.source)
+        // Platform cancellation has its own callback. A consumed release is still a release.
+        if (!change.pressed) {
+            gesture = null
+            send(NavigationMirrorTouchAction.Up, position)
+        } else if (position != active.lastPosition) {
+            active.lastPosition = position
+            send(NavigationMirrorTouchAction.Move, position)
+        }
+    }
+
+    override fun onCancelPointerInput() {
+        val active = gesture ?: return
+        gesture = null
+        send(NavigationMirrorTouchAction.Cancel, active.lastPosition)
+    }
+
+    override fun onDetach() = onCancelPointerInput()
+
+    override fun onReset() = onCancelPointerInput()
+
+    private fun send(action: NavigationMirrorTouchAction, position: IntOffset) {
+        input.onTouch(input.surfaceId, action, position.x, position.y)
     }
 }
 
