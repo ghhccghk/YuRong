@@ -16,7 +16,6 @@ import androidx.compose.ui.input.pointer.changedToDown
 import androidx.compose.ui.node.ModifierNodeElement
 import androidx.compose.ui.node.PointerInputModifierNode
 import androidx.compose.ui.platform.InspectorInfo
-import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.IntOffset
@@ -41,8 +40,9 @@ internal fun CarLifeTouchPanel(
     if (source.width <= 0 || source.height <= 0) return
     val imageSize = IntSize(preview.image.width, preview.image.height)
 
-    val focused = LocalWindowInfo.current.isWindowFocused
-    val inputModifier = if (preview.acceptsTouch && focused) {
+    // CarWith can focus its virtual display on DOWN while Android still routes the
+    // rest of that physical gesture to this window. Keep the handler attached for UP.
+    val inputModifier = if (preview.acceptsTouch) {
         NavigationTouchInput(preview.surfaceId, source, imageSize, onTouch)
     } else {
         Modifier
