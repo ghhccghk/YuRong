@@ -74,14 +74,17 @@ fun MirrorScreen(
     )
 
     var targetHost by remember { mutableStateOf("") }
+    var targetHostEdited by remember { mutableStateOf(false) }
     var tcpPort by remember { mutableStateOf("8888") }
     var udpPort by remember { mutableStateOf("8889") }
 
     LaunchedEffect(p2pGroupOwnerIp, wifiIp) {
-        if (p2pGroupOwnerIp.isNotEmpty()) {
-            targetHost = p2pGroupOwnerIp
-        } else if (wifiIp.isNotEmpty() && targetHost.isEmpty()) {
-            targetHost = wifiIp.replace(Regex("\\.\\d+$"), ".1")
+        if (!targetHostEdited) {
+            if (p2pGroupOwnerIp.isNotEmpty()) {
+                targetHost = p2pGroupOwnerIp
+            } else if (wifiIp.isNotEmpty() && targetHost.isEmpty()) {
+                targetHost = wifiIp.replace(Regex("\\.\\d+$"), ".1")
+            }
         }
     }
 
@@ -186,7 +189,10 @@ fun MirrorScreen(
             AppSection(title = "仪表连接") {
                 AppTextField(
                     value = targetHost,
-                    onValueChange = { targetHost = it },
+                    onValueChange = {
+                        targetHostEdited = true
+                        targetHost = it
+                    },
                     label = "仪表 IP 地址",
                     modifier = Modifier.fillMaxWidth().padding(
                         horizontal = dimensions.itemHorizontalPadding,

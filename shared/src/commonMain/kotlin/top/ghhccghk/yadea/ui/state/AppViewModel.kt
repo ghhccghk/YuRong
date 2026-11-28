@@ -891,7 +891,28 @@ class AppViewModel(
             val udp = createUdpTransport()
             tcpTransport = tcp
             udpTransport = udp
-            udp.bind(0)
+            try {
+                udp.bind(0)
+            } catch (cancellation: CancellationException) {
+                releaseFrameSource(source)
+                currentFrameSource = null
+                tcp.close()
+                udp.close()
+                tcpTransport = null
+                udpTransport = null
+                throw cancellation
+            } catch (e: Exception) {
+                debug("UDP 本地端口初始化失败: ${e.message}")
+                releaseFrameSource(source)
+                currentFrameSource = null
+                tcp.close()
+                udp.close()
+                tcpTransport = null
+                udpTransport = null
+                _mirrorState.value = MirrorState.Failed
+                _mirrorStatus.value = "UDP 本地端口初始化失败: ${e.message}"
+                return@launch
+            }
 
             try {
                 debug("TCP 连接 $targetHost:$tcpControlPort ...")
