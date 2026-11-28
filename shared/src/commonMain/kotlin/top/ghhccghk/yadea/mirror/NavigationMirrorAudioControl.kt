@@ -5,7 +5,7 @@ import kotlinx.coroutines.flow.StateFlow
 data class NavigationMirrorAudioOutput(val id: Int, val name: String)
 
 data class NavigationMirrorAudioState(
-    val bluetoothOutputs: List<NavigationMirrorAudioOutput> = emptyList(),
+    val availableOutputs: List<NavigationMirrorAudioOutput> = emptyList(),
     val selectedOutput: NavigationMirrorAudioOutput? = null,
     val activeOutputNames: List<String> = emptyList(),
     val waitingForSelectedOutput: Boolean = false,

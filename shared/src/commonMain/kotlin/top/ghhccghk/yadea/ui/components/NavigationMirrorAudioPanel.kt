@@ -17,7 +17,7 @@ fun NavigationMirrorAudioPanel(
     modifier: Modifier = Modifier,
 ) {
     val selected = state.selectedOutput
-    val selectedAvailable = state.bluetoothOutputs.any { it.id == selected?.id }
+    val selectedAvailable = state.availableOutputs.any { it.id == selected?.id }
     Column(modifier, verticalArrangement = Arrangement.spacedBy(AppDesign.dimensions.compactSpacing)) {
         AppText("车联音频输出", style = AppDesign.typography.label)
         AppFilterChip(
@@ -26,7 +26,7 @@ fun NavigationMirrorAudioPanel(
             label = "跟随系统媒体输出",
             modifier = Modifier.fillMaxWidth(),
         )
-        state.bluetoothOutputs.forEach { output ->
+        state.availableOutputs.forEach { output ->
             AppFilterChip(
                 selected = selected?.id == output.id,
                 onClick = { onSelectOutput(output.id) },
@@ -39,7 +39,7 @@ fun NavigationMirrorAudioPanel(
             state.playbackError -> "车联音频暂时无法播放"
             state.waitingForSelectedOutput && selected != null -> "等待 Android 将音频切换到 ${selected.name}"
             state.activeOutputNames.isNotEmpty() -> "当前输出：${state.activeOutputNames.joinToString("、")}"
-            state.bluetoothOutputs.isEmpty() -> "请在 Android 蓝牙设置中连接车辆，并启用媒体音频"
+            state.availableOutputs.isEmpty() -> "当前没有可用的媒体输出设备"
             else -> "播放音乐或触发导航播报后可查看实际输出"
         }
         AppText(hint, style = AppDesign.typography.caption, color = AppDesign.colors.onSurfaceVariant)

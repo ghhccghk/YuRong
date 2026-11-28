@@ -53,7 +53,7 @@ internal class CarLifeAudioPlayer(context: Context) : NavigationMirrorAudioContr
 
     override fun selectOutput(id: Int?) {
         if (closed.get()) return
-        val output = id?.let { idToFind -> state.value.bluetoothOutputs.firstOrNull { it.id == idToFind } ?: return }
+        val output = id?.let { idToFind -> state.value.availableOutputs.firstOrNull { it.id == idToFind } ?: return }
         selected.set(output)
         signal.trySend(Unit)
     }
@@ -100,9 +100,9 @@ internal class CarLifeAudioPlayer(context: Context) : NavigationMirrorAudioContr
                 if (devicesChanged.getAndSet(false)) {
                     devices = runCatching {
                         manager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
-                            .filter { it.isBluetoothMediaOutput() }
-                            .sortedBy { it.productName.toString() }
-                    }.onFailure { Log.w(TAG, "读取 Android 蓝牙音频输出失败", it) }.getOrDefault(emptyList())
+                            .filter { it.isSelectableMediaOutput() }
+                            .sortedWith(compareBy<AudioDeviceInfo> { it.outputPriority() }.thenBy { it.label() })
+                    }.onFailure { Log.w(TAG, "读取 Android 媒体音频输出失败", it) }.getOrDefault(emptyList())
                 }
                 val preference = selected.get()
                 val target = devices.firstOrNull { it.id == preference?.id }
@@ -110,7 +110,7 @@ internal class CarLifeAudioPlayer(context: Context) : NavigationMirrorAudioContr
                 streams.forEach { it.pump(preference?.id, target, now) }
                 val routed = streams.mapNotNull { it.audibleOutput }.distinct()
                 published.value = NavigationMirrorAudioState(
-                    bluetoothOutputs = devices.map { NavigationMirrorAudioOutput(it.id, it.label()) },
+                    availableOutputs = devices.map { NavigationMirrorAudioOutput(it.id, it.label()) },
                     selectedOutput = preference,
                     activeOutputNames = routed,
                     waitingForSelectedOutput = preference != null && streams.any { it.waitingForRoute },
@@ -301,7 +301,7 @@ internal class CarLifeAudioPlayer(context: Context) : NavigationMirrorAudioContr
             setMuted(output, waitingForRoute)
             val nextOutput = actual?.takeUnless { waitingForRoute }?.label()
             if (nextOutput != null && nextOutput != audibleOutput) {
-                Log.i(TAG, "${lane.name} 已确认${if (actual?.isBluetoothMediaOutput() == true) "蓝牙" else "系统"}音频输出")
+                Log.i(TAG, "${lane.name} 已确认音频输出：$nextOutput")
             }
             audibleOutput = nextOutput
         }
@@ -330,6 +330,26 @@ internal class CarLifeAudioPlayer(context: Context) : NavigationMirrorAudioContr
         }
     }
 
+    private fun AudioDeviceInfo.isSelectableMediaOutput(): Boolean = when (type) {
+        AudioDeviceInfo.TYPE_BUILTIN_SPEAKER,
+        AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, AudioDeviceInfo.TYPE_HEARING_AID,
+        AudioDeviceInfo.TYPE_BLE_HEADSET, AudioDeviceInfo.TYPE_BLE_SPEAKER,
+        AudioDeviceInfo.TYPE_WIRED_HEADSET, AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
+        AudioDeviceInfo.TYPE_USB_DEVICE, AudioDeviceInfo.TYPE_USB_HEADSET,
+        AudioDeviceInfo.TYPE_HDMI, AudioDeviceInfo.TYPE_HDMI_ARC, AudioDeviceInfo.TYPE_HDMI_EARC,
+        AudioDeviceInfo.TYPE_LINE_ANALOG, AudioDeviceInfo.TYPE_LINE_DIGITAL,
+        AudioDeviceInfo.TYPE_DOCK, AudioDeviceInfo.TYPE_AUX_LINE -> true
+        else -> false
+    }
+
+    private fun AudioDeviceInfo.outputPriority(): Int = when (type) {
+        AudioDeviceInfo.TYPE_BUILTIN_SPEAKER -> 0
+        AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, AudioDeviceInfo.TYPE_HEARING_AID,
+        AudioDeviceInfo.TYPE_BLE_HEADSET, AudioDeviceInfo.TYPE_BLE_SPEAKER -> 1
+        AudioDeviceInfo.TYPE_WIRED_HEADSET, AudioDeviceInfo.TYPE_WIRED_HEADPHONES -> 2
+        else -> 3
+    }
+
     private fun AudioDeviceInfo.isBluetoothMediaOutput(): Boolean = when (type) {
         AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, AudioDeviceInfo.TYPE_HEARING_AID,
         AudioDeviceInfo.TYPE_BLE_HEADSET, AudioDeviceInfo.TYPE_BLE_SPEAKER -> true
@@ -339,6 +359,8 @@ internal class CarLifeAudioPlayer(context: Context) : NavigationMirrorAudioContr
     private fun AudioDeviceInfo.label(): String = when (type) {
         AudioDeviceInfo.TYPE_BUILTIN_SPEAKER -> "手机扬声器"
         AudioDeviceInfo.TYPE_BUILTIN_EARPIECE -> "手机听筒"
+        AudioDeviceInfo.TYPE_WIRED_HEADSET -> productName.toString().trim().ifEmpty { "有线耳机（带麦克风）" }
+        AudioDeviceInfo.TYPE_WIRED_HEADPHONES -> productName.toString().trim().ifEmpty { "有线耳机" }
         else -> productName.toString().trim().ifEmpty {
             if (isBluetoothMediaOutput()) "蓝牙媒体设备" else "Android 媒体设备"
         }
