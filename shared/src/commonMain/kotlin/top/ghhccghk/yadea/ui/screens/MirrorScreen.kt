@@ -26,6 +26,8 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import kotlinx.coroutines.launch
 import top.ghhccghk.yadea.mirror.FrameSourceCapability
 import top.ghhccghk.yadea.mirror.FrameSourceType
@@ -591,6 +593,9 @@ private fun NavigationPreviewSection(
             NavigationPreviewSurface(viewModel)
             val audio by viewModel.navigationMirrorAudio.collectAsState()
             audio?.let { control ->
+                LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+                    control.refreshPairedBluetoothAudio()
+                }
                 val state by control.state.collectAsState()
                 NavigationMirrorAudioPanel(
                     state = state,

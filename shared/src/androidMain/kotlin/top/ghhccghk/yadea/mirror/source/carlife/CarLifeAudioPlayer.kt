@@ -8,6 +8,7 @@ import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioRouting
 import android.media.AudioTrack
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -33,6 +34,7 @@ internal class CarLifeAudioPlayer(context: Context) : NavigationMirrorAudioContr
     private val callbackHandler = Handler(Looper.getMainLooper())
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val signal = Channel<Unit>(Channel.CONFLATED)
+    private val pairedBluetooth: CarLifePairedBluetoothAudio
     private val closed = AtomicBoolean()
     private val devicesChanged = AtomicBoolean(true)
     private val selected = AtomicReference<NavigationMirrorAudioOutput?>()
@@ -48,8 +50,12 @@ internal class CarLifeAudioPlayer(context: Context) : NavigationMirrorAudioContr
 
     init {
         manager.registerAudioDeviceCallback(devicesCallback, callbackHandler)
+        pairedBluetooth = CarLifePairedBluetoothAudio(context.applicationContext, scope)
+        scope.launch { pairedBluetooth.state.collect { signal.trySend(Unit) } }
         scope.launch { play() }
     }
+
+    override fun refreshPairedBluetoothAudio() = pairedBluetooth.refresh()
 
     override fun selectOutput(id: Int?) {
         if (closed.get()) return
@@ -83,6 +89,7 @@ internal class CarLifeAudioPlayer(context: Context) : NavigationMirrorAudioContr
     override fun close() {
         if (!closed.compareAndSet(false, true)) return
         runCatching { manager.unregisterAudioDeviceCallback(devicesCallback) }
+        pairedBluetooth.close()
         streams.forEach { it.configure(null) }
         signal.close()
         scope.cancel()
@@ -95,14 +102,25 @@ internal class CarLifeAudioPlayer(context: Context) : NavigationMirrorAudioContr
 
     private suspend fun play() {
         var devices = emptyList<AudioDeviceInfo>()
+        var mediaAddresses: Set<String>? = null
+        var pairedSnapshot = pairedBluetooth.state.value
+        var pairedForDisplay = pairedSnapshot.forMediaRoutes(mediaAddresses)
         try {
             while (scope.isActive && !closed.get()) {
-                if (devicesChanged.getAndSet(false)) {
-                    devices = runCatching {
+                val routesChanged = devicesChanged.getAndSet(false)
+                if (routesChanged) {
+                    val available = runCatching {
                         manager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
                             .filter { it.isSelectableMediaOutput() }
                             .sortedWith(compareBy<AudioDeviceInfo> { it.outputPriority() }.thenBy { it.label() })
-                    }.onFailure { Log.w(TAG, "读取 Android 媒体音频输出失败", it) }.getOrDefault(emptyList())
+                    }.onFailure { Log.w(TAG, "读取 Android 媒体音频输出失败", it) }.getOrNull()
+                    devices = available.orEmpty()
+                    mediaAddresses = available?.let { bluetoothMediaAddresses(it) }
+                }
+                val latestPaired = pairedBluetooth.state.value
+                if (routesChanged || latestPaired != pairedSnapshot) {
+                    pairedSnapshot = latestPaired
+                    pairedForDisplay = latestPaired.forMediaRoutes(mediaAddresses)
                 }
                 val preference = selected.get()
                 val target = devices.firstOrNull { it.id == preference?.id }
@@ -115,6 +133,7 @@ internal class CarLifeAudioPlayer(context: Context) : NavigationMirrorAudioContr
                     activeOutputNames = routed,
                     waitingForSelectedOutput = preference != null && streams.any { it.waitingForRoute },
                     playbackError = streams.any { it.failed },
+                    pairedBluetoothAudio = pairedForDisplay,
                 )
                 val retryDelay = when {
                     streams.any { it.hasPendingPcm } -> WRITE_RETRY_MS
@@ -129,6 +148,18 @@ internal class CarLifeAudioPlayer(context: Context) : NavigationMirrorAudioContr
             }
         } finally {
             streams.forEach { it.releaseTrack() }
+        }
+    }
+
+    private fun bluetoothMediaAddresses(devices: List<AudioDeviceInfo>): Set<String>? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return null
+        return buildSet {
+            for (device in devices) {
+                if (!device.isBluetoothMediaOutput()) continue
+                val address = device.address
+                if (address.isNullOrBlank() || address == "02:00:00:00:00:00") return null
+                add(address.uppercase())
+            }
         }
     }
 
