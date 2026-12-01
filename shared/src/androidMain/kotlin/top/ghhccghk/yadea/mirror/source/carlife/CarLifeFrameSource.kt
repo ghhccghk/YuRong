@@ -46,7 +46,6 @@ internal class CarLifeFrameSource(
     private var pressed = false
     private var lastX = 0
     private var lastY = 0
-    private var touchReports = 0
     private val cropPreview = FramePreviewDispatcher()
 
     @Volatile private var failure: ((String) -> Unit)? = null
@@ -119,15 +118,25 @@ internal class CarLifeFrameSource(
 
     override fun sendTouch(surfaceId: Long, action: NavigationMirrorTouchAction, x: Int, y: Int) {
         synchronized(lock) {
-            if (closed || this.surfaceId != surfaceId) return
-            if (action == NavigationMirrorTouchAction.Cancel) {
-                releaseTouch()
+            if (closed || this.surfaceId != surfaceId) {
+                logTouchDrop(action) { "closed=$closed requestedSurface=$surfaceId" }
                 return
             }
-            val frame = preview.value ?: return
-            if (!frame.acceptsTouch || !transport.touchReady) return
-            if (action != NavigationMirrorTouchAction.Down && !pressed) return
-            if (action == NavigationMirrorTouchAction.Down) releaseTouch()
+            if (action == NavigationMirrorTouchAction.Cancel) {
+                if (pressed) releaseTouch("uiCancel") else logTouchDrop(action) { "noActivePress" }
+                return
+            }
+            val frame = preview.value
+            val touchReady = transport.touchReady
+            if (frame == null || !frame.acceptsTouch || !touchReady) {
+                logTouchDrop(action) { "previewTouch=${frame?.acceptsTouch} transportTouch=$touchReady" }
+                return
+            }
+            if (action != NavigationMirrorTouchAction.Down && !pressed) {
+                logTouchDrop(action) { "noActivePress" }
+                return
+            }
+            if (action == NavigationMirrorTouchAction.Down) releaseTouch("newDown")
             val sourceX = x.coerceIn(0, frame.dimensions.width - 1)
             val sourceY = y.coerceIn(0, frame.dimensions.height - 1)
             val code = when (action) {
@@ -136,15 +145,13 @@ internal class CarLifeFrameSource(
                 NavigationMirrorTouchAction.Up, NavigationMirrorTouchAction.Cancel -> TOUCH_UP
             }
             val queued = transport.touch(code, sourceX, sourceY)
-            if (code != TOUCH_MOVE && ++touchReports <= 24) {
-                Log.i(CAR_LIFE_TOUCH_LOG, "手机画面 ${touchName(code)} ${if (queued) "已排队" else "未排队"}")
-            }
+            logTouchQueue(code, sourceX, sourceY, queued)
             if (queued) {
                 lastX = sourceX
                 lastY = sourceY
                 pressed = action != NavigationMirrorTouchAction.Up
             } else if (action == NavigationMirrorTouchAction.Up) {
-                releaseTouch()
+                releaseTouch("upNotQueued")
             }
         }
     }
@@ -152,9 +159,9 @@ internal class CarLifeFrameSource(
     override fun stop() {
         synchronized(lock) {
             if (closed) return
-            releaseTouch()
+            releaseTouch("sourceStopped")
             closed = true
-            clearSurface()
+            clearSurface("sourceStopped")
         }
         transport.close()
         audio.close()
@@ -178,7 +185,7 @@ internal class CarLifeFrameSource(
         synchronized(lock) {
             if (closed) return
             if (queued.size >= MAX_QUEUED_PACKETS || queuedBytes + packet.bytes.size > MAX_QUEUED_BYTES) {
-                clearSurface()
+                clearSurface("videoQueueOverflow")
                 transport.requestKeyFrame()
             }
             if (packet.bytes.size > MAX_QUEUED_BYTES || (needsSync && !packet.sync)) return
@@ -189,13 +196,15 @@ internal class CarLifeFrameSource(
         frameSignal.trySend(Unit)
     }
 
-    private fun resetSurface() {
-        synchronized(lock) { if (!closed) clearSurface() }
+    private fun resetSurface() = resetSurface("transportReset")
+
+    private fun resetSurface(reason: String) {
+        synchronized(lock) { if (!closed) clearSurface(reason) }
         frameSignal.trySend(Unit)
     }
 
-    private fun clearSurface() {
-        releaseTouch()
+    private fun clearSurface(reason: String) {
+        releaseTouch(reason)
         queued.clear()
         queuedBytes = 0L
         preview.value = null
@@ -204,9 +213,25 @@ internal class CarLifeFrameSource(
         onReset?.invoke()
     }
 
-    private fun releaseTouch() {
-        if (pressed) transport.touch(TOUCH_CANCEL, lastX, lastY)
+    private fun releaseTouch(reason: String) {
+        if (pressed) {
+            val queued = transport.touch(TOUCH_CANCEL, lastX, lastY)
+            logTouchQueue(TOUCH_CANCEL, lastX, lastY, queued, reason)
+        }
         pressed = false
+    }
+
+    private inline fun logTouchDrop(action: NavigationMirrorTouchAction, reason: () -> String) {
+        if (action != NavigationMirrorTouchAction.Move) {
+            Log.i(CAR_LIFE_TOUCH_LOG, "源端 $action surface=$surfaceId 已丢弃 reason=${reason()}")
+        }
+    }
+
+    private fun logTouchQueue(code: Int, x: Int, y: Int, queued: Boolean, reason: String? = null) {
+        if (code != TOUCH_MOVE) {
+            val detail = if (reason == null) "" else " reason=$reason"
+            Log.i(CAR_LIFE_TOUCH_LOG, "源端 ${touchName(code)} surface=$surfaceId xy=$x,$y queued=$queued$detail")
+        }
     }
 
     private suspend fun decodeFrames(onFrame: (PlatformBitmap) -> Unit) {
@@ -283,7 +308,7 @@ internal class CarLifeFrameSource(
                 }
                 synchronized(lock) {
                     preview.value?.takeIf { it.surfaceId == epoch && it.acceptsTouch != transport.touchReady }?.let {
-                        if (!transport.touchReady) releaseTouch()
+                        if (!transport.touchReady) releaseTouch("transportNotReady")
                         preview.value = it.copy(acceptsTouch = transport.touchReady)
                     }
                 }
@@ -302,7 +327,7 @@ internal class CarLifeFrameSource(
                     if (!retryDecoder) throw error
                     retryDecoder = false
                     publishStatus("正在恢复车联视频解码")
-                    resetSurface()
+                    resetSurface("decoderReset")
                     transport.requestKeyFrame()
                 }
             }

@@ -11,7 +11,6 @@ internal class CarLifeTouchInput(private val canvas: CarLifeCanvas, private val 
     private var accepting = true
     private var submittedDown = false
     private var sentDown: Point? = null
-    private var gestureWrites = 0
 
     @Synchronized
     fun offer(action: Int, x: Int, y: Int): Boolean {
@@ -60,6 +59,7 @@ internal class CarLifeTouchInput(private val canvas: CarLifeCanvas, private val 
 
     fun cancelSent(socket: CarLifeSocket, handshake: CarLifeHandshake, now: Long) {
         val point = sentDown ?: return
+        Log.i(CAR_LIFE_TOUCH_LOG, "$protocol CTRL 正在取消已发送手势 reason=touchInputRetired")
         write(CANCEL, point, socket, handshake, now)
         sentDown = null
     }
@@ -82,8 +82,8 @@ internal class CarLifeTouchInput(private val canvas: CarLifeCanvas, private val 
             }
         }
         socket.send(CarLifeWire.command(command, handshake.encrypt(body)), now) {
-            if (action != MOVE && ++gestureWrites <= 24) {
-                Log.i(CAR_LIFE_TOUCH_LOG, "$protocol CTRL 已写入 ${touchName(action)}")
+            if (action != MOVE) {
+                Log.i(CAR_LIFE_TOUCH_LOG, "$protocol CTRL 已写入 ${touchName(action)} xy=${point.x},${point.y}")
             }
         }
     }

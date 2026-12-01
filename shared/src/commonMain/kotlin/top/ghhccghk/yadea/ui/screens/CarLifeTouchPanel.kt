@@ -101,7 +101,10 @@ private class NavigationTouchNode(private var input: NavigationTouchInput) :
     fun update(next: NavigationTouchInput) {
         // A new video frame or callback does not interrupt the gesture.
         if (input.surfaceId != next.surfaceId || input.source != next.source || input.imageSize != next.imageSize) {
-            onCancelPointerInput()
+            cancelGesture {
+                "inputChanged nextSurface=${next.surfaceId} nextSource=${next.source.width}x${next.source.height} " +
+                    "nextImage=${next.imageSize.width}x${next.imageSize.height}"
+            }
         }
         input = next
     }
@@ -122,6 +125,7 @@ private class NavigationTouchNode(private var input: NavigationTouchInput) :
             val position = imageBounds.toSourcePixels(down.position, input.source)
             gesture = Gesture(down.id, bounds, imageBounds, position)
             changes.forEach { it.consume() }
+            logTouch("DOWN", position, "pointer=${down.id.value} panel=${bounds.width}x${bounds.height}")
             send(NavigationMirrorTouchAction.Down, position)
             return
         }
@@ -129,13 +133,14 @@ private class NavigationTouchNode(private var input: NavigationTouchInput) :
         val change = changes.firstOrNull { it.id == active.pointerId } ?: return
         changes.forEach { it.consume() }
         if (bounds != active.panelSize) {
-            onCancelPointerInput()
+            cancelGesture { "panelSizeChanged old=${active.panelSize} new=$bounds" }
             return
         }
         val position = active.imageBounds.toSourcePixels(change.position, input.source)
         // Platform cancellation has its own callback. A consumed release is still a release.
         if (!change.pressed) {
             gesture = null
+            logTouch("UP", position, "pointer=${change.id.value}")
             send(NavigationMirrorTouchAction.Up, position)
         } else if (position != active.lastPosition) {
             active.lastPosition = position
@@ -143,15 +148,26 @@ private class NavigationTouchNode(private var input: NavigationTouchInput) :
         }
     }
 
-    override fun onCancelPointerInput() {
+    override fun onCancelPointerInput() = cancelGesture { "composeCancel" }
+
+    override fun onDetach() = cancelGesture { "nodeDetached" }
+
+    override fun onReset() = cancelGesture { "nodeReset" }
+
+    private inline fun cancelGesture(reason: () -> String) {
         val active = gesture ?: return
         gesture = null
+        logTouch("CANCEL", active.lastPosition, "pointer=${active.pointerId.value} reason=${reason()}")
         send(NavigationMirrorTouchAction.Cancel, active.lastPosition)
     }
 
-    override fun onDetach() = onCancelPointerInput()
-
-    override fun onReset() = onCancelPointerInput()
+    private fun logTouch(action: String, position: IntOffset, detail: String) {
+        logToFile(
+            "CarLifeTouch UI $action surface=${input.surfaceId} xy=${position.x},${position.y} " +
+                "source=${input.source.width}x${input.source.height} " +
+                "image=${input.imageSize.width}x${input.imageSize.height} $detail",
+        )
+    }
 
     private fun send(action: NavigationMirrorTouchAction, position: IntOffset) {
         input.onTouch(input.surfaceId, action, position.x, position.y)

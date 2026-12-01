@@ -3,9 +3,12 @@ package top.ghhccghk.yadea
 import android.Manifest
 import android.content.pm.PackageManager
 import android.content.Intent
+import android.content.pm.ApplicationInfo
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.util.Log
+import android.view.MotionEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -75,6 +78,21 @@ import top.ghhccghk.yadea.ui.AndroidPermissionChecker
 import java.util.UUID
 
 class MainActivity : ComponentActivity() {
+
+    private val logTouchDispatch: Boolean
+        get() = (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
+
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        if (event.actionMasked == MotionEvent.ACTION_CANCEL && logTouchDispatch) {
+            Log.i("CarLifeTouch", "Android 窗口收到 ACTION_CANCEL elapsed=${event.eventTime - event.downTime}ms")
+        }
+        return super.dispatchTouchEvent(event)
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (logTouchDispatch) Log.i("CarLifeTouch", "Android 窗口焦点 hasFocus=$hasFocus")
+    }
 
     private var bleAdapter: AndroidBleAdapter? = null
     private var vehicleStatusSource: BleVehicleStatusSource? = null
