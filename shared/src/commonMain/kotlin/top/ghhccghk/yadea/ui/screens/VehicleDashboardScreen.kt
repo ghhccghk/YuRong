@@ -32,8 +32,10 @@ import top.ghhccghk.yadea.vehicle.VehicleCloudStatus
 import top.ghhccghk.yadea.vehicle.VehicleControlCommand
 import top.ghhccghk.yadea.vehicle.VehicleControlController
 import top.ghhccghk.yadea.vehicle.VehicleInfoFormatter
+import top.ghhccghk.yadea.vehicle.VehicleLockStateResolver
 import top.ghhccghk.yadea.vehicle.VehicleProfile
 import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.extended.Location
 import top.yukonga.miuix.kmp.icon.extended.Lock
 import top.yukonga.miuix.kmp.icon.extended.Unlock
 
@@ -56,6 +58,28 @@ private val VehiclePowerIcon = ImageVector.Builder(
     curveTo(20f, 9.5f, 18.9f, 7.5f, 17f, 6f)
 }.build()
 
+private val VehicleSeatIcon = ImageVector.Builder(
+    name = "VehicleSeat",
+    defaultWidth = 24.dp,
+    defaultHeight = 24.dp,
+    viewportWidth = 24f,
+    viewportHeight = 24f,
+).path(stroke = SolidColor(Color.Black), strokeLineWidth = 2f, strokeLineCap = StrokeCap.Round) {
+    moveTo(8f, 4f)
+    lineTo(11f, 4f)
+    lineTo(12.5f, 12f)
+    lineTo(18f, 13.5f)
+    lineTo(18f, 18f)
+    lineTo(6f, 18f)
+    lineTo(6f, 15f)
+    lineTo(11f, 15f)
+    lineTo(8f, 4f)
+    moveTo(6f, 20f)
+    lineTo(6f, 21f)
+    moveTo(18f, 20f)
+    lineTo(18f, 21f)
+}.build()
+
 @Composable
 internal fun VehicleDashboardScreen(
     status: TtpInfo?,
@@ -76,7 +100,14 @@ internal fun VehicleDashboardScreen(
     modifier: Modifier = Modifier,
 ) {
     val controlState by controlController.state.collectAsState()
-    val model = VehicleInfoFormatter.format(status, connected)
+    val locked = VehicleLockStateResolver.resolve(status, connected, cloudStatus)
+    val model = VehicleInfoFormatter.format(status, connected).copy(
+        lockLabel = when (locked) {
+            true -> "已锁车"
+            false -> "未锁车"
+            null -> "—"
+        },
+    )
     val rangeLabel = cloudStatus?.remainingMileage
         ?.takeIf { !connected && it.isNotBlank() }
         ?.let { if (it.toFloatOrNull() != null) "$it km" else it }
@@ -91,6 +122,11 @@ internal fun VehicleDashboardScreen(
     var pendingDanger by remember { mutableStateOf<VehicleControlCommand?>(null) }
     var showMechanicalKeyNotice by remember { mutableStateOf(false) }
     val powerCommand = if (powerOn == true) VehicleControlCommand.POWER_OFF else VehicleControlCommand.POWER_ON
+    val lockCommand = when (locked) {
+        true -> VehicleControlCommand.UNLOCK
+        false -> VehicleControlCommand.LOCK
+        null -> null
+    }
 
     fun enabled(command: VehicleControlCommand) = ready && controlController.canSend(command)
     fun send(command: VehicleControlCommand) = controlController.send(command)
@@ -142,17 +178,31 @@ internal fun VehicleDashboardScreen(
                             modifier = Modifier.weight(1f),
                         )
                         VehicleDashboardAction(
-                            icon = MiuixIcons.Unlock,
-                            label = VehicleControlCommand.UNLOCK.label,
-                            enabled = enabled(VehicleControlCommand.UNLOCK),
-                            onClick = { send(VehicleControlCommand.UNLOCK) },
+                            icon = if (locked == true) MiuixIcons.Unlock else MiuixIcons.Lock,
+                            label = lockCommand?.label ?: "车锁",
+                            enabled = lockCommand != null && (enabled(lockCommand) ||
+                                (ready && lockCommand == VehicleControlCommand.LOCK && keyOn == true)),
+                            onClick = {
+                                when (lockCommand) {
+                                    VehicleControlCommand.LOCK -> requestPowerOrLock(lockCommand)
+                                    VehicleControlCommand.UNLOCK -> if (enabled(lockCommand)) send(lockCommand)
+                                    else -> Unit
+                                }
+                            },
                             modifier = Modifier.weight(1f),
                         )
                         VehicleDashboardAction(
-                            icon = MiuixIcons.Lock,
-                            label = VehicleControlCommand.LOCK.label,
-                        enabled = ready && (keyOn == true || controlController.canSend(VehicleControlCommand.LOCK)),
-                            onClick = { requestPowerOrLock(VehicleControlCommand.LOCK) },
+                            icon = MiuixIcons.Location,
+                            label = VehicleControlCommand.FIND.label,
+                            enabled = enabled(VehicleControlCommand.FIND),
+                            onClick = { send(VehicleControlCommand.FIND) },
+                            modifier = Modifier.weight(1f),
+                        )
+                        VehicleDashboardAction(
+                            icon = VehicleSeatIcon,
+                            label = VehicleControlCommand.CUSHION.label,
+                            enabled = enabled(VehicleControlCommand.CUSHION),
+                            onClick = { send(VehicleControlCommand.CUSHION) },
                             modifier = Modifier.weight(1f),
                         )
                     }
@@ -237,23 +287,16 @@ internal fun VehicleDashboardScreen(
             }
         }
         item {
-            AppSection(title = "常用操作") {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = dimensions.itemHorizontalPadding, vertical = dimensions.compactSpacing),
-                    horizontalArrangement = Arrangement.spacedBy(dimensions.controlSpacing),
-                ) {
-                    AppOutlinedButton(onClick = { send(VehicleControlCommand.FIND) }, enabled = enabled(VehicleControlCommand.FIND), modifier = Modifier.weight(1f)) { AppText("寻车") }
-                    AppOutlinedButton(onClick = { send(VehicleControlCommand.DETECT) }, enabled = enabled(VehicleControlCommand.DETECT), modifier = Modifier.weight(1f)) { AppText("车辆检测") }
-                }
-            }
-        }
-        item {
             AppSection(title = "其他操作") {
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = dimensions.itemHorizontalPadding, vertical = dimensions.compactSpacing),
                     horizontalArrangement = Arrangement.spacedBy(dimensions.controlSpacing),
                 ) {
-                    AppOutlinedButton(onClick = { send(VehicleControlCommand.CUSHION) }, enabled = enabled(VehicleControlCommand.CUSHION), modifier = Modifier.weight(1f)) { AppText("坐垫") }
+                    AppOutlinedButton(
+                        onClick = { send(VehicleControlCommand.DETECT) },
+                        enabled = enabled(VehicleControlCommand.DETECT),
+                        modifier = Modifier.weight(1f),
+                    ) { AppText("车辆检测") }
                     AppOutlinedButton(
                         onClick = { if (enabled(VehicleControlCommand.ODO_RESET)) pendingDanger = VehicleControlCommand.ODO_RESET },
                         enabled = enabled(VehicleControlCommand.ODO_RESET),

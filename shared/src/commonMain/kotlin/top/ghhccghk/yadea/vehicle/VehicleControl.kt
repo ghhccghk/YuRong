@@ -152,6 +152,35 @@ object VehiclePowerStateResolver {
 }
 
 /**
+ * 车辆首页与小组件共用的设防状态。
+ *
+ * BLE 在线时，`parkingStatus=0` 表示撤防，`2` 表示 P 档，其他有效值表示设防。
+ * 云端按原 App `VehicleDataBean.isLocked()` 的逻辑判断，未知状态返回 null。
+ */
+object VehicleLockStateResolver {
+    fun resolve(
+        status: TtpInfo?,
+        connected: Boolean,
+        cloudStatus: VehicleCloudStatus?,
+    ): Boolean? {
+        if (connected && status != null && status.parkingStatus >= 0) {
+            return when (status.parkingStatus) {
+                0 -> false
+                2 -> null
+                else -> true
+            }
+        }
+        val powerState = cloudStatus?.powerState
+        val rideStatus = cloudStatus?.rideStatus
+        return when {
+            powerState == 1 || rideStatus == 2 -> false
+            powerState == 0 || (rideStatus != null && rideStatus in 0..1) -> true
+            else -> null
+        }
+    }
+}
+
+/**
  * 车辆控制操作状态。
  *
  * 写入成功只代表 GATT 写完成，不代表车辆已经执行；最终状态以 TTP 通知为准。

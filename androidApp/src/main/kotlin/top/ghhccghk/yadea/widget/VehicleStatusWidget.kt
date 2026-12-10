@@ -107,6 +107,7 @@ import top.ghhccghk.yadea.vehicle.VehicleCloudThemeSource
 import top.ghhccghk.yadea.vehicle.VehicleCloudStatus
 import top.ghhccghk.yadea.vehicle.VehicleControlCommand
 import top.ghhccghk.yadea.vehicle.VehicleInfoFormatter
+import top.ghhccghk.yadea.vehicle.VehicleLockStateResolver
 import top.ghhccghk.yadea.vehicle.VehiclePowerStateResolver
 import top.ghhccghk.yadea.vehicle.YadeaVehicleCloudControlGateway
 import top.ghhccghk.yadea.vehicle.YadeaVehicleCloudStatusGateway
@@ -157,35 +158,6 @@ private fun isWidgetBleConnected(context: Context): Boolean =
     AndroidVehicleBleSession.get(context).connectionState.value.let { state ->
         state == BleConnectionState.Connected || state == BleConnectionState.Ready
     }
-
-/**
- * 小部件的开锁/锁车合并状态。
- *
- * BLE 在线时使用 TTP `parkingStatus` 的原 App 语义：`0` 为撤防，`2` 为 P 档，
- * 其他有效值为设防。蓝牙断开时使用原 App `VehicleDataBean.isLocked()` 的云端
- * 判断：`powerState=1` 或 `rideStatus=2` 视为解防，其余已知状态视为设防。
- */
-private fun resolveWidgetLockedState(
-    status: TtpInfo?,
-    connected: Boolean,
-    cloudStatus: VehicleCloudStatus?,
-): Boolean? {
-    if (connected && status != null && status.parkingStatus >= 0) {
-        return when (status.parkingStatus) {
-            0 -> false
-            2 -> null
-            else -> true
-        }
-    }
-    val powerOn = cloudStatus?.powerState
-    val rideStatus = cloudStatus?.rideStatus
-    return when {
-        powerOn == 1 -> false
-        rideStatus == 2 -> false
-        powerOn == 0 || (rideStatus != null && rideStatus in 0..1) -> true
-        else -> null
-    }
-}
 
 private fun hasWidgetRangeLabel(value: String?): Boolean {
     val normalized = value?.trim()?.removeSuffix("km")?.trim()
@@ -727,7 +699,7 @@ internal class VehicleStatusWidgetCoordinator(
             cloudLockStatus = cloudStatus?.lockStatus,
             preferCloud = !connected,
         )
-        val locked = resolveWidgetLockedState(
+        val locked = VehicleLockStateResolver.resolve(
             status = effectiveStatus,
             connected = connected,
             cloudStatus = cloudStatus,
@@ -950,14 +922,14 @@ internal data class VehicleStatusWidgetState(
                 preferCloud = !connected,
             )
             val fallbackLocked = if (!connected && liveCloudStatus != null) {
-                resolveWidgetLockedState(
+                VehicleLockStateResolver.resolve(
                     status = fallbackStatus,
                     connected = connected,
                     cloudStatus = liveCloudStatus,
                 )
             } else {
                 preferences[KEY_LOCKED]
-                    ?: resolveWidgetLockedState(
+                    ?: VehicleLockStateResolver.resolve(
                         status = fallbackStatus,
                         connected = connected,
                         cloudStatus = liveCloudStatus,
