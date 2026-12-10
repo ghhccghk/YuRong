@@ -14,7 +14,7 @@ class JvmTcpTransport : TcpTransport {
     private var input: InputStream? = null
     private var output: OutputStream? = null
     override val isConnected: Boolean get() = socket?.isConnected == true && socket?.isClosed == false
-    override suspend fun connect(host: String, port: Int, timeoutMs: Long) {
+    override suspend fun connect(host: String, port: Int, timeoutMs: Long, networkHandle: Any?) {
         withContext(Dispatchers.IO) {
             close()
             val s = Socket()

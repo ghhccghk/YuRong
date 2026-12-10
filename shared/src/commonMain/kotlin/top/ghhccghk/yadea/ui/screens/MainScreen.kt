@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -93,18 +94,18 @@ private enum class MainDestination(
     val label: String,
     val icon: ImageVector,
 ) {
-    Connection("连接", MiuixIcons.SearchDevice),
     Device("车辆", MiuixIcons.Phone),
-    Settings("设置", MiuixIcons.Settings),
+    Connection("连接", MiuixIcons.SearchDevice),
+    More("更多", MiuixIcons.ListView),
 }
 
 internal fun carSettingsModelKey(profile: VehicleProfile?) =
     Triple(profile?.bikeModelId, profile?.modelNo, profile?.seriesCode)
 
 private fun MainScreenStartDestination.toMainDestination(): MainDestination = when (this) {
-    MainScreenStartDestination.Connection -> MainDestination.Connection
     MainScreenStartDestination.Vehicle -> MainDestination.Device
-    MainScreenStartDestination.Settings -> MainDestination.Settings
+    MainScreenStartDestination.Connection -> MainDestination.Connection
+    MainScreenStartDestination.Settings -> MainDestination.More
 }
 
 /**
@@ -116,6 +117,16 @@ private fun MainScreenStartDestination.toMainDestination(): MainDestination = wh
 private enum class ConnectionSection(val label: String) {
     Device("设备连接"),
     Mirror("投屏"),
+}
+
+private enum class MoreSection(val label: String, val vehicleSection: VehicleSection? = null) {
+    Diagnostics("诊断", VehicleSection.Diagnostics),
+    Garage("车库", VehicleSection.Garage),
+    VehicleSettings("车辆设置", VehicleSection.Settings),
+    Instrument("仪表", VehicleSection.Instrument),
+    Ota("OTA", VehicleSection.Ota),
+    Account("账号", VehicleSection.Account),
+    AppSettings("应用设置"),
 }
 
 @Composable
@@ -157,7 +168,7 @@ fun MainScreen(
     vehicleBackgroundColorExtractor: VehicleBackgroundColorExtractor? = null,
     vehicleImageContent: (@Composable (String, Modifier) -> Unit)? = null,
     systemAccentColor: androidx.compose.ui.graphics.Color? = null,
-    startDestination: MainScreenStartDestination = MainScreenStartDestination.Connection,
+    startDestination: MainScreenStartDestination = MainScreenStartDestination.Vehicle,
     destinationRequest: MainScreenStartDestination? = null,
     destinationRequestVersion: Int = 0,
 ) {
@@ -166,6 +177,9 @@ fun MainScreen(
     val featureScope = rememberCoroutineScope()
     var vehicleConnectionPreferences by remember {
         mutableStateOf(resolvedPreferences.readVehicleConnection())
+    }
+    var filterYadeaIcmScanResults by remember {
+        mutableStateOf(resolvedPreferences.readFilterYadeaIcmScanResults())
     }
     var vehicleCloudThemeColorOverride by remember {
         mutableStateOf(resolvedPreferences.readVehicleCloudThemeColorOverride())
@@ -477,8 +491,14 @@ fun MainScreen(
     var selectedDestination by remember {
         mutableStateOf(startDestination.toMainDestination())
     }
+    var moreSection by remember(startDestination) {
+        mutableStateOf(if (startDestination == MainScreenStartDestination.Settings) MoreSection.AppSettings else null)
+    }
     LaunchedEffect(destinationRequestVersion) {
-        destinationRequest?.let { selectedDestination = it.toMainDestination() }
+        destinationRequest?.let {
+            selectedDestination = it.toMainDestination()
+            moreSection = if (it == MainScreenStartDestination.Settings) MoreSection.AppSettings else null
+        }
     }
     val extractedVehicleSeedArgb = vehicleBackgroundSeedColorArgb
     val themeAppearance = if (appearanceState.value.colorSource ==
@@ -500,7 +520,11 @@ fun MainScreen(
             onAppearanceChange = { appearanceState.value = it },
             systemAccentColor = systemAccentColor,
             selectedDestination = selectedDestination,
-            onDestinationChange = { selectedDestination = it },
+            onDestinationChange = {
+                selectedDestination = it
+            },
+            moreSection = moreSection,
+            onMoreSectionChange = { moreSection = it },
             vehicleStatus = vehicleStatus,
             vehicleConnected = vehicleConnected,
             vehicleProfile = vehicleProfile,
@@ -562,6 +586,11 @@ fun MainScreen(
                     )
                 }
             },
+            filterYadeaIcmScanResults = filterYadeaIcmScanResults,
+            onFilterYadeaIcmScanResultsChange = { enabled ->
+                filterYadeaIcmScanResults = enabled
+                featureScope.launch { resolvedPreferences.writeFilterYadeaIcmScanResults(enabled) }
+            },
         )
     }
 }
@@ -574,6 +603,8 @@ private fun MainScreenContent(
     systemAccentColor: androidx.compose.ui.graphics.Color? = null,
     selectedDestination: MainDestination,
     onDestinationChange: (MainDestination) -> Unit,
+    moreSection: MoreSection?,
+    onMoreSectionChange: (MoreSection?) -> Unit,
     vehicleStatus: TtpInfo?,
     vehicleConnected: Boolean,
     vehicleProfile: VehicleProfile?,
@@ -608,6 +639,8 @@ private fun MainScreenContent(
     vehicleConnectionPreferences: top.ghhccghk.yadea.settings.VehicleConnectionPreferences,
     onVehicleAutoConnectChange: (Boolean) -> Unit,
     onVehicleForegroundServiceChange: (Boolean) -> Unit,
+    filterYadeaIcmScanResults: Boolean,
+    onFilterYadeaIcmScanResultsChange: (Boolean) -> Unit,
 ) {
     val navigationItems = MainDestination.entries.map {
         AppNavigationItem(
@@ -661,11 +694,17 @@ private fun MainScreenContent(
 
     // 系统返回手势：非连接页先回到连接页；连接页的投屏子页先回到设备子页；
     // 连接页的设备子页不拦截，直接把事件交回系统处理（Android 13+ 会播放预测性返回动画）。
-    val canNavigateBack = selectedDestination != MainDestination.Connection ||
+    val canNavigateBack = (selectedDestination == MainDestination.More && moreSection != null) ||
+        selectedDestination != MainDestination.Connection ||
         connectionSection != ConnectionSection.Device ||
         (selectedDestination == MainDestination.Device && vehicleSection != VehicleSection.Info)
     AppBackHandler(enabled = canNavigateBack) {
         when {
+            selectedDestination == MainDestination.More && moreSection != null -> onMoreSectionChange(null)
+            selectedDestination == MainDestination.Device && moreSection != null -> {
+                onDestinationChange(MainDestination.More)
+                onMoreSectionChange(null)
+            }
             selectedDestination == MainDestination.Device &&
                 vehicleSection != VehicleSection.Info -> vehicleSection = VehicleSection.Info
             selectedDestination != MainDestination.Connection ->
@@ -678,10 +717,15 @@ private fun MainScreenContent(
     AppAdaptiveScaffold(
         navigationItems = navigationItems,
         selectedIndex = selectedDestination.ordinal,
-        onSelected = { onDestinationChange(MainDestination.entries[it]) },
+        onSelected = {
+            onMoreSectionChange(null)
+            onDestinationChange(MainDestination.entries[it])
+        },
         topBar = {
             AppTopBar(
-                title = selectedDestination.label,
+                title = if (moreSection != null) {
+                    moreSection.label
+                } else selectedDestination.label,
                 actions = topBarActions,
                 scrollBehavior = scrollBehavior,
             )
@@ -696,6 +740,9 @@ private fun MainScreenContent(
     ) { padding ->
         MainDestinationContent(
             destination = selectedDestination,
+            onDestinationChange = onDestinationChange,
+            moreSection = moreSection,
+            onMoreSectionChange = onMoreSectionChange,
             connectionSection = connectionSection,
             onConnectionSectionChange = { connectionSection = it },
             viewModel = viewModel,
@@ -740,6 +787,8 @@ private fun MainScreenContent(
             vehicleConnectionPreferences = vehicleConnectionPreferences,
             onVehicleAutoConnectChange = onVehicleAutoConnectChange,
             onVehicleForegroundServiceChange = onVehicleForegroundServiceChange,
+            filterYadeaIcmScanResults = filterYadeaIcmScanResults,
+            onFilterYadeaIcmScanResultsChange = onFilterYadeaIcmScanResultsChange,
             modifier = Modifier.fillMaxSize(),
             contentPadding = padding,
             // 连接页的下拉刷新需要与顶栏滚动行为协同，这里把同一个对象继续传下去。
@@ -813,6 +862,9 @@ fun appPagePadding(scaffoldPadding: PaddingValues): PaddingValues {
 @Composable
 private fun MainDestinationContent(
     destination: MainDestination,
+    onDestinationChange: (MainDestination) -> Unit,
+    moreSection: MoreSection?,
+    onMoreSectionChange: (MoreSection?) -> Unit,
     connectionSection: ConnectionSection,
     onConnectionSectionChange: (ConnectionSection) -> Unit,
     viewModel: AppViewModel,
@@ -855,6 +907,8 @@ private fun MainDestinationContent(
     vehicleConnectionPreferences: top.ghhccghk.yadea.settings.VehicleConnectionPreferences,
     onVehicleAutoConnectChange: (Boolean) -> Unit,
     onVehicleForegroundServiceChange: (Boolean) -> Unit,
+    filterYadeaIcmScanResults: Boolean,
+    onFilterYadeaIcmScanResultsChange: (Boolean) -> Unit,
     contentPadding: PaddingValues = PaddingValues(),
     modifier: Modifier = Modifier,
     scrollBehavior: AppScrollBehavior? = null,
@@ -872,6 +926,8 @@ private fun MainDestinationContent(
                 profiles = vehicleProfiles,
                 scrollBehavior = scrollBehavior,
                 snackbarHostState = snackbarHostState,
+                filterYadeaIcmScanResults = filterYadeaIcmScanResults,
+                onFilterYadeaIcmScanResultsChange = onFilterYadeaIcmScanResultsChange,
             )
             MainDestination.Device -> VehicleHubScreen(
                 section = vehicleSection,
@@ -905,22 +961,72 @@ private fun MainDestinationContent(
                 vehicleControlController = vehicleControlController,
                 instrumentThemeController = viewModel.instrumentTheme,
                 contentPadding = contentPadding,
+                showSectionNavigation = moreSection == null,
             )
-            MainDestination.Settings -> SettingsScreen(
-                appearance = appearance,
-                contentPadding = appPagePadding(contentPadding),       // 新增
-                onAppearanceChange = onAppearanceChange,
-                vehicleAutoConnect = vehicleConnectionPreferences.autoConnect,
-                vehicleForegroundService = vehicleConnectionPreferences.foregroundService,
-                cloudThemeColorOverride = vehicleCloudThemeColorOverride,
-                detectedCloudThemeColorType = vehicleCloudTheme?.gameThemeColorType,
-                onCloudThemeColorOverrideChange = onVehicleCloudThemeColorOverrideChange,
-                vehicleBackgroundAvailable = vehicleBackgroundAvailable,
-                vehicleBackgroundSeedColor = vehicleBackgroundSeedColor,
-                onVehicleAutoConnectChange = onVehicleAutoConnectChange,
-                onVehicleForegroundServiceChange = onVehicleForegroundServiceChange,
-                systemAccentColor = systemAccentColor,
-            )
+            MainDestination.More -> if (moreSection == MoreSection.AppSettings) {
+                SettingsScreen(
+                    appearance = appearance,
+                    contentPadding = appPagePadding(contentPadding),
+                    onAppearanceChange = onAppearanceChange,
+                    vehicleAutoConnect = vehicleConnectionPreferences.autoConnect,
+                    vehicleForegroundService = vehicleConnectionPreferences.foregroundService,
+                    cloudThemeColorOverride = vehicleCloudThemeColorOverride,
+                    detectedCloudThemeColorType = vehicleCloudTheme?.gameThemeColorType,
+                    onCloudThemeColorOverrideChange = onVehicleCloudThemeColorOverrideChange,
+                    vehicleBackgroundAvailable = vehicleBackgroundAvailable,
+                    vehicleBackgroundSeedColor = vehicleBackgroundSeedColor,
+                    onVehicleAutoConnectChange = onVehicleAutoConnectChange,
+                    onVehicleForegroundServiceChange = onVehicleForegroundServiceChange,
+                    systemAccentColor = systemAccentColor,
+                )
+            } else {
+                MoreMenuScreen(
+                    contentPadding = contentPadding,
+                    onSelect = { section ->
+                        onMoreSectionChange(section)
+                        section.vehicleSection?.let { vehicleSection ->
+                            onVehicleSectionChange(vehicleSection)
+                            onDestinationChange(MainDestination.Device)
+                        }
+                    },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun MoreMenuScreen(
+    contentPadding: PaddingValues,
+    onSelect: (MoreSection) -> Unit,
+) {
+    val dimensions = AppDesign.dimensions
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = appPagePadding(contentPadding),
+        verticalArrangement = Arrangement.spacedBy(dimensions.sectionSpacing),
+    ) {
+        item { AppPageHeader(title = "更多", subtitle = "车辆管理与应用功能") }
+        item {
+            AppSection(title = "车辆管理") {
+                MoreSection.entries.filter { it.vehicleSection != null }.forEachIndexed { index, section ->
+                    AppListRow(
+                        title = section.label,
+                        value = "›",
+                        showDivider = index < MoreSection.entries.count { it.vehicleSection != null } - 1,
+                        onClick = { onSelect(section) },
+                    )
+                }
+            }
+        }
+        item {
+            AppSection(title = "应用") {
+                AppListRow(
+                    title = MoreSection.AppSettings.label,
+                    value = "›",
+                    onClick = { onSelect(MoreSection.AppSettings) },
+                )
+            }
         }
     }
 }
@@ -940,6 +1046,8 @@ private fun ConnectionHubScreen(
     profiles: List<VehicleProfile> = emptyList(),
     scrollBehavior: AppScrollBehavior? = null,
     snackbarHostState: AppSnackbarHostState? = null,
+    filterYadeaIcmScanResults: Boolean,
+    onFilterYadeaIcmScanResultsChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
     contentPadding: PaddingValues,
 ) {
@@ -964,6 +1072,8 @@ private fun ConnectionHubScreen(
                     profiles = profiles,
                     scrollBehavior = scrollBehavior,
                     snackbarHostState = snackbarHostState,
+                    filterYadeaIcmScanResults = filterYadeaIcmScanResults,
+                    onFilterYadeaIcmScanResultsChange = onFilterYadeaIcmScanResultsChange,
                 )
                 ConnectionSection.Mirror -> MirrorScreen(viewModel, snackbarHostState)
             }

@@ -37,7 +37,8 @@ object AppPreferenceKeys {
     // 12 -> 13：新增投屏画质档位与自定义 JPEG 质量。
     // 13 -> 14：缓存桌面小部件所需的车辆名称、车图和 BLE 账户类型。
     // 14 -> 15：缓存小部件云端控车所需的车辆系列代码。
-    const val SCHEMA_VERSION = 15
+    // 15 -> 16：新增手动 AP/P2P 扫描的 YD…ICM 默认筛选设置。
+    const val SCHEMA_VERSION = 16
 
     val schemaVersion = PreferenceKey.int("app_settings_schema_version", SCHEMA_VERSION)
     val uiStyle = PreferenceKey.string("ui_style", UiThemeStyle.Miuix.storageName)
@@ -102,6 +103,7 @@ object AppPreferenceKeys {
         "mirror_quality_custom",
         MirrorQualitySettings.DEFAULT_CUSTOM_QUALITY,
     )
+    val filterYadeaIcmScanResults = PreferenceKey.boolean("filter_yadea_icm_scan_results", true)
 
     val vehicleKeys: List<PreferenceKey<*>> = listOf(
         vehicleLastMac,
@@ -144,6 +146,7 @@ object AppPreferenceKeys {
     val mirrorKeys: List<PreferenceKey<*>> = listOf(
         mirrorQuality,
         mirrorQualityCustom,
+        filterYadeaIcmScanResults,
     )
 
     /** Clearable assets include appearance and mirror settings. */
@@ -373,6 +376,16 @@ class AppPreferences(
                 MirrorQualitySettings.MAX_CUSTOM_QUALITY,
             ),
         )
+    }
+
+    fun readFilterYadeaIcmScanResults(): Boolean =
+        store.read(AppPreferenceKeys.filterYadeaIcmScanResults)
+
+    suspend fun writeFilterYadeaIcmScanResults(enabled: Boolean): PreferenceWriteResult {
+        futureSchemaFailure()?.let { return it }
+        val schemaResult = writeTyped(AppPreferenceKeys.schemaVersion, AppPreferenceKeys.SCHEMA_VERSION)
+        if (schemaResult != PreferenceWriteResult.Success) return schemaResult
+        return writeTyped(AppPreferenceKeys.filterYadeaIcmScanResults, enabled)
     }
 
     suspend fun writeMirrorQuality(

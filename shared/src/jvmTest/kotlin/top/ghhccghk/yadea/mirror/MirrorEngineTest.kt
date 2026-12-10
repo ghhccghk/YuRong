@@ -21,7 +21,7 @@ private class FakeTcpTransport : TcpTransport {
     private val readBuffer = ArrayDeque<Byte>()
     override var isConnected = true; private set
     fun enqueueResponse(frame: ByteArray) { frame.forEach { readBuffer.addLast(it) } }
-    override suspend fun connect(host: String, port: Int, timeoutMs: Long) { isConnected = true }
+    override suspend fun connect(host: String, port: Int, timeoutMs: Long, networkHandle: Any?) { isConnected = true }
     override suspend fun send(data: ByteArray) { sentFrames.add(data) }
     override suspend fun receive(maxBytes: Int, timeoutMs: Long): ByteArray? {
         if (readBuffer.isEmpty()) return null
@@ -39,7 +39,7 @@ private class FakeUdpTransport : UdpTransport {
     val sentPackets = CopyOnWriteArrayList<Pair<String, ByteArray>>()
     val broadcastPackets = CopyOnWriteArrayList<ByteArray>()
     override var isBound = true; private set
-    override suspend fun bind(port: Int) { isBound = true }
+    override suspend fun bind(port: Int, networkHandle: Any?) { isBound = true }
     override suspend fun send(data: ByteArray, host: String, port: Int) { sentPackets.add(Pair(host, data)) }
     override suspend fun broadcast(data: ByteArray, port: Int) { broadcastPackets.add(data) }
     override suspend fun receive(maxBytes: Int, timeoutMs: Long): Pair<String, ByteArray>? = null

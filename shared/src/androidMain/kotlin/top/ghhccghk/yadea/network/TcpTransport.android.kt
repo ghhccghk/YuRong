@@ -6,6 +6,7 @@ import java.io.InputStream
 import java.io.OutputStream
 import java.net.InetSocketAddress
 import java.net.Socket
+import android.net.Network
 
 actual fun createTcpTransport(): TcpTransport = JvmTcpTransport()
 
@@ -14,10 +15,10 @@ class JvmTcpTransport : TcpTransport {
     private var input: InputStream? = null
     private var output: OutputStream? = null
     override val isConnected: Boolean get() = socket?.isConnected == true && socket?.isClosed == false
-    override suspend fun connect(host: String, port: Int, timeoutMs: Long) {
+    override suspend fun connect(host: String, port: Int, timeoutMs: Long, networkHandle: Any?) {
         withContext(Dispatchers.IO) {
             close()
-            val s = Socket()
+            val s = (networkHandle as? Network)?.socketFactory?.createSocket() ?: Socket()
             s.connect(InetSocketAddress(host, port), timeoutMs.toInt())
             s.soTimeout = timeoutMs.toInt()
             socket = s; input = s.getInputStream(); output = s.getOutputStream()

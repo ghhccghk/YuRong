@@ -81,6 +81,17 @@ class AppPreferencesTest {
     }
 
     @Test
+    fun yadeaScanFilterDefaultsOnAndPersists() = runBlocking {
+        val store = InMemoryPreferenceStore()
+        val preferences = AppPreferences(store)
+
+        assertTrue(preferences.readFilterYadeaIcmScanResults())
+        assertTrue(preferences.writeFilterYadeaIcmScanResults(false) is PreferenceWriteResult.Success)
+        assertEquals(false, AppPreferences(store).readFilterYadeaIcmScanResults())
+        assertEquals(AppPreferenceKeys.SCHEMA_VERSION, store.read(AppPreferenceKeys.schemaVersion))
+    }
+
+    @Test
     fun invalidMirrorQualityFallsBackToSafeValues() = runBlocking {
         val store = InMemoryPreferenceStore()
         store.write(AppPreferenceKeys.mirrorQuality, "unknown")

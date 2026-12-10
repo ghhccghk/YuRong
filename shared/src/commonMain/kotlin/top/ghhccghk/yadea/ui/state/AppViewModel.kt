@@ -71,6 +71,8 @@ class AppViewModel(
     private val onVehicleConnectionEstablished: (mac: String, name: String, binding: Boolean) -> Unit =
         { _, _, _ -> },
 ) {
+    val wifiScanAndConnectSupported: Boolean get() = wifiManager?.supportsScanAndConnect == true
+    val wifiNetworkBindingSupported: Boolean get() = wifiManager?.supportsNetworkBoundSockets == true
     val scope = CoroutineScope(Dispatchers.Main + SupervisorJob())
     val instrumentTheme = InstrumentThemeController(
         scope = scope,
@@ -691,10 +693,6 @@ class AppViewModel(
             publishMirrorConnect(MirrorConnectEvent.Failed("车辆设置通道未接入"))
             return
         }
-        if (p2p == null || !p2p.isAvailable) {
-            publishMirrorConnect(MirrorConnectEvent.Failed("当前设备不支持 Wi-Fi P2P"))
-            return
-        }
         if (bleState.value != BleConnectionState.Connected &&
             bleState.value != BleConnectionState.Ready
         ) {
@@ -735,50 +733,87 @@ class AppViewModel(
             }
             publishMirrorConnect(MirrorConnectEvent.WifiReady)
 
+            val bleName = bleConnectedName.value
             val expectedMac = toP2pMacAddress(bleConnectedAddress.value).orEmpty()
-            publishMirrorConnect(MirrorConnectEvent.P2pFindStarted(expectedMac))
-            runCatching { p2p.discoverPeers(P2P_DISCOVER_TIMEOUT_MS) }
-            val peers = p2p.discoveredPeers.value
-            val peer = peers.firstOrNull {
-                expectedMac.isNotBlank() && it.address.equals(expectedMac, ignoreCase = true)
-            } ?: peers.firstOrNull()
-            if (peer == null) {
-                publishMirrorConnect(MirrorConnectEvent.P2pTimeout)
-                return@launch
-            }
-            publishMirrorConnect(MirrorConnectEvent.P2pSelected(peer.name, peer.address))
-            val connected = runCatching { p2p.connect(peer) }.getOrDefault(false)
-            if (!connected) {
-                publishMirrorConnect(MirrorConnectEvent.P2pTimeout)
-                return@launch
-            }
-            val host = withTimeoutOrNull(P2P_CONNECT_TIMEOUT_MS) {
-                while (p2p.groupOwnerIp.value.isBlank()) {
-                    delay(STATUS_POLL_INTERVAL_MS)
+            var p2pHost: String? = null
+            if (p2p?.isAvailable == true) {
+                publishMirrorConnect(MirrorConnectEvent.P2pFindStarted(expectedMac))
+                val discoverySucceeded = runCatching {
+                    p2p.discoverPeers(P2P_DISCOVER_TIMEOUT_MS)
+                }.isSuccess
+                if (discoverySucceeded) {
+                    val peer = selectYadeaP2pCandidate(
+                        candidates = p2p.discoveredPeers.value,
+                        bleName = bleName,
+                        bleMac = bleConnectedAddress.value,
+                    )
+                    if (peer != null) {
+                        publishMirrorConnect(MirrorConnectEvent.P2pSelected(peer.name, peer.address))
+                        if (runCatching { p2p.connect(peer) }.getOrDefault(false)) {
+                            p2pHost = withTimeoutOrNull(P2P_CONNECT_TIMEOUT_MS) {
+                                while (p2p.groupOwnerIp.value.isBlank()) {
+                                    delay(STATUS_POLL_INTERVAL_MS)
+                                }
+                                p2p.groupOwnerIp.value
+                            }
+                        }
+                    }
                 }
-                p2p.groupOwnerIp.value
             }
-            if (host.isNullOrBlank()) {
-                publishMirrorConnect(MirrorConnectEvent.P2pTimeout)
+            if (!p2pHost.isNullOrBlank()) {
+                publishMirrorConnect(MirrorConnectEvent.TcpConnecting(p2pHost))
+                startMirror(p2pHost)
+                val result = withTimeoutOrNull(TCP_CONNECT_TIMEOUT_MS) {
+                    mirrorState.first { it == MirrorState.Running || it == MirrorState.Failed }
+                }
+                if (result == MirrorState.Running) {
+                    publishMirrorConnect(MirrorConnectEvent.TcpConnected)
+                } else {
+                    if (result == null && _mirrorState.value == MirrorState.Negotiating) stopMirror()
+                    publishMirrorConnect(MirrorConnectEvent.Failed(mirrorStatus.value.ifBlank { "TCP 连接失败" }))
+                }
                 return@launch
             }
 
-            publishMirrorConnect(MirrorConnectEvent.TcpConnecting(host))
-            startMirror(host)
+            publishMirrorConnect(MirrorConnectEvent.ApFallbackStarted)
+            val wifi = wifiManager
+            if (wifi == null || !wifi.supportsScanAndConnect) {
+                publishMirrorConnect(MirrorConnectEvent.Failed("P2P 连接失败，当前平台未提供可用的 AP 网络连接能力"))
+                return@launch
+            }
+            if (!wifi.isEnabled) {
+                publishMirrorConnect(MirrorConnectEvent.Failed("请开启手机 Wi-Fi 后重试 AP 连接"))
+                return@launch
+            }
+            runCatching { wifi.scan() }.onFailure { debug("AP 扫描失败: ${it.message}") }
+            val ap = selectYadeaApCandidate(
+                candidates = wifi.scanResults.value,
+                bleName = bleName,
+                bleMac = bleConnectedAddress.value,
+            )
+            if (ap == null) {
+                publishMirrorConnect(MirrorConnectEvent.Failed("未找到与当前车辆匹配的 AP 热点"))
+                return@launch
+            }
+            publishMirrorConnect(MirrorConnectEvent.ApSelected(ap.ssid))
+            val connectedAp = runCatching {
+                wifi.connect(WifiProfile(ssid = ap.ssid, password = ap.password, bssid = ap.bssid))
+            }.getOrDefault(false)
+            val networkHandle = wifi.activeNetworkHandle
+            if (!connectedAp || networkHandle == null) {
+                publishMirrorConnect(MirrorConnectEvent.Failed("车辆 AP 连接失败或系统未返回可绑定的网络"))
+                return@launch
+            }
+            publishMirrorConnect(MirrorConnectEvent.ApConnected)
+            startMirror("192.168.7.1", networkHandle = networkHandle)
             val result = withTimeoutOrNull(TCP_CONNECT_TIMEOUT_MS) {
-                mirrorState.first {
-                    it == MirrorState.Running || it == MirrorState.Failed
-                }
+                mirrorState.first { it == MirrorState.Running || it == MirrorState.Failed }
             }
             if (result == MirrorState.Running) {
                 publishMirrorConnect(MirrorConnectEvent.TcpConnected)
             } else {
                 if (result == null && _mirrorState.value == MirrorState.Negotiating) stopMirror()
-                publishMirrorConnect(
-                    MirrorConnectEvent.Failed(
-                        mirrorStatus.value.ifBlank { "TCP 连接失败" },
-                    ),
-                )
+                publishMirrorConnect(MirrorConnectEvent.Failed(mirrorStatus.value.ifBlank { "AP TCP 连接失败" }))
             }
         }
     }
@@ -794,7 +829,12 @@ class AppViewModel(
         _mirrorConnectState.value = MirrorConnectFlow.reduce(_mirrorConnectState.value, event)
     }
 
-    fun startMirror(targetHost: String, tcpControlPort: Int = 8888, udpImagePort: Int = 8889) {
+    fun startMirror(
+        targetHost: String,
+        tcpControlPort: Int = 8888,
+        udpImagePort: Int = 8889,
+        networkHandle: Any? = null,
+    ) {
         if (cleaningUp.value || stopMirrorJob?.isActive == true) return
         if (instrumentTheme.state.value.busy) {
             _mirrorState.value = MirrorState.Failed
@@ -892,7 +932,7 @@ class AppViewModel(
             tcpTransport = tcp
             udpTransport = udp
             try {
-                udp.bind(0)
+                udp.bind(0, networkHandle)
             } catch (cancellation: CancellationException) {
                 releaseFrameSource(source)
                 currentFrameSource = null
@@ -920,7 +960,12 @@ class AppViewModel(
                 var connected = false
                 for (index in 0 until 16) {
                     try {
-                        tcp.connect(targetHost, tcpControlPort, timeoutMs = 700)
+                        tcp.connect(
+                            targetHost,
+                            tcpControlPort,
+                            timeoutMs = 700,
+                            networkHandle = networkHandle,
+                        )
                         connected = true
                         if (index > 0) debug("TCP 第 ${index + 1} 次连接成功")
                         break

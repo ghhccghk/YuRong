@@ -54,6 +54,7 @@ fun VehicleInfoScreen(
     refreshing: Boolean = false,
     profileErrorMessage: String? = null,
     cloudStatus: VehicleCloudStatus? = null,
+    extendedOnly: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val baseModel = VehicleInfoFormatter.format(status, connected)
@@ -101,15 +102,17 @@ fun VehicleInfoScreen(
     ) {
         item {
             AppPageHeader(
-                title = "车辆信息",
-                subtitle = if (connected) {
+                title = if (extendedOnly) "车辆扩展信息" else "车辆信息",
+                subtitle = if (extendedOnly) {
+                    "传感器、版本与定位"
+                } else if (connected) {
                     "实时状态来自车辆 BLE 周期报文"
                 } else {
                     "蓝牙未连接，BLE 数据为缓存；有效时优先显示云端最近上报"
                 },
             )
         }
-        item {
+        if (!extendedOnly) item {
             VehicleHeroCard(
                 model = model,
                 profile = profile,
@@ -131,7 +134,7 @@ fun VehicleInfoScreen(
 //                )
 //            }
 //        }
-        if (profile == null && (onRefresh != null || profileErrorMessage != null)) {
+        if (!extendedOnly && profile == null && (onRefresh != null || profileErrorMessage != null)) {
             item {
                 AppSection(title = "云端车辆资料") {
                     AppEmptyState(
@@ -156,7 +159,7 @@ fun VehicleInfoScreen(
                 }
             }
         }
-        if (profile?.iotService != null) {
+        if (!extendedOnly && profile?.iotService != null) {
             item {
                 AppSection(title = "车联网服务") {
                     AppListRow(
@@ -191,7 +194,13 @@ fun VehicleInfoScreen(
                 }
             }
         }
-        if (status == null) {
+        if (extendedOnly && status == null) {
+            item {
+                AppSection(title = "车辆扩展信息") {
+                    AppEmptyState("连接车辆并收到状态报文后，传感器、版本与定位信息会显示在这里。")
+                }
+            }
+        } else if (!extendedOnly && status == null) {
             if (cloudStatus != null) {
                 item {
                     AppSection(title = "云端最近状态") {
@@ -249,7 +258,7 @@ fun VehicleInfoScreen(
                     )
                 }
             }
-        } else {
+        } else if (!extendedOnly && status != null) {
             item {
                 AppSection(title = "行驶与电池") {
                     AppListRow("车速", value = model.speedLabel, showDivider = true)
@@ -283,6 +292,9 @@ fun VehicleInfoScreen(
                     AppListRow("故障状态", value = model.faultLabel)
                 }
             }
+        }
+        val currentStatus = status
+        if (currentStatus != null) {
             if (model.sensorLines.isNotEmpty()) {
                 item {
                     AppSection(title = "扩展状态") {
@@ -298,23 +310,19 @@ fun VehicleInfoScreen(
             }
             item {
                 AppSection(title = "版本与定位") {
+                    AppListRow("软件版本", value = VehicleInfoFormatter.softwareVersion(currentStatus), showDivider = true)
                     AppListRow(
-                        "软件版本",
-                        value = VehicleInfoFormatter.softwareVersion(status),
+                        title = "协议版本",
+                        value = "${currentStatus.protocolPrimaryVersionCode.versionPart()}." +
+                            currentStatus.protocolSecondaryVersionCode.versionPart(),
                         showDivider = true,
                     )
                     AppListRow(
-                        "协议版本",
-                        value = "${status.protocolPrimaryVersionCode.versionPart()}." +
-                            status.protocolSecondaryVersionCode.versionPart(),
-                        showDivider = true,
-                    )
-                    AppListRow(
-                        "经纬度",
-                        value = if (status.longitude == -1.0 || status.latitude == -1.0) {
+                        title = "经纬度",
+                        value = if (currentStatus.longitude == -1.0 || currentStatus.latitude == -1.0) {
                             "—"
                         } else {
-                            "${status.longitude.formatCoordinate()}, ${status.latitude.formatCoordinate()}"
+                            "${currentStatus.longitude.formatCoordinate()}, ${currentStatus.latitude.formatCoordinate()}"
                         },
                     )
                 }
@@ -394,7 +402,7 @@ private fun CloudConfigGroup(
 }
 
 @Composable
-private fun VehicleHeroCard(
+internal fun VehicleHeroCard(
     model: VehicleInfoUiModel,
     profile: VehicleProfile?,
     cloudTheme: VehicleCloudTheme?,
@@ -429,10 +437,11 @@ private fun VehicleHeroCard(
     val vehicleImageUrl = profile?.backgroundImageUrl
         ?.takeIf { it.isNotBlank() }
         ?: profile?.vehicleImageUrl.orEmpty()
+    val hasVehicleVisual = backgroundImageUrl.isNotBlank() || vehicleImageUrl.isNotBlank()
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 330.dp)
+            .heightIn(min = if (hasVehicleVisual) 330.dp else 128.dp)
             .clip(AppDesign.shapes.section)
             .background(background),
     ) {
@@ -518,8 +527,6 @@ private fun VehicleHeroCard(
                         .padding(top = vehicleVisualTopOffset),
                     contentScale = ContentScale.Fit,
                 )
-            } else {
-                Box(modifier = Modifier.fillMaxWidth().height(235.dp))
             }
         }
     }

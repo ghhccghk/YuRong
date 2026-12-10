@@ -13,15 +13,11 @@ class IosWifiConnectionManager : WifiConnectionManager {
     override val isScanning: StateFlow<Boolean> = _sc.asStateFlow()
     private val _ne = MutableSharedFlow<WifiNetworkEvent>(extraBufferCapacity = 16)
     override val networkEvents: Flow<WifiNetworkEvent> = _ne.asSharedFlow()
-    override val isAvailable = true
-    override val isEnabled = true
+    override val isAvailable = false
+    override val isEnabled = false
 
-    override suspend fun scan(timeoutMs: Long) { _sc.value = true; _sc.value = false }
-    override suspend fun connect(ssid: String, password: String?, bssid: String?): Boolean {
-        _cs.value = WifiConnectionState.Connected
-        _cn.value = WifiNetworkInfo(ssid)
-        return true
-    }
+    override suspend fun scan(timeoutMs: Long) { _ne.emit(WifiNetworkEvent.Error("当前 iOS 适配器不支持 Wi-Fi 扫描")) }
+    override suspend fun connect(ssid: String, password: String?, bssid: String?): Boolean = false
     override suspend fun connect(profile: WifiProfile): Boolean = connect(profile.ssid, profile.password, profile.bssid)
     override suspend fun disconnect() { _cs.value = WifiConnectionState.Disconnected; _cn.value = null }
     override suspend fun getLocalIpAddress(): String? = null
@@ -41,8 +37,8 @@ class IosWifiP2pManager : WifiP2pManager {
     private val _groupOwnerIp = MutableStateFlow("")
     override val groupOwnerIp: StateFlow<String> = _groupOwnerIp.asStateFlow()
 
-    override suspend fun discoverPeers(timeoutMs: Long) { _id.value = true; _id.value = false }
-    override suspend fun connect(device: P2pDevice): Boolean { _cs.value = P2pStatus.Connected; return true }
+    override suspend fun discoverPeers(timeoutMs: Long) {}
+    override suspend fun connect(device: P2pDevice): Boolean = false
     override suspend fun disconnect() { _cs.value = P2pStatus.Available }
     override fun close() {}
 }

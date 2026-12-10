@@ -44,4 +44,17 @@ class MirrorConnectFlowTest {
         )
         assertEquals(MirrorConnectStage.Failed, state.stage)
     }
+
+    @Test
+    fun p2pFailureStartsApFallbackButTcpFailureDoesNot() {
+        val wifiReady = MirrorConnectState(stage = MirrorConnectStage.DiscoveringP2p)
+        val fallback = MirrorConnectFlow.reduce(wifiReady, MirrorConnectEvent.P2pTimeout)
+        assertEquals(MirrorConnectStage.ScanningAp, fallback.stage)
+
+        val tcpFailure = MirrorConnectFlow.reduce(
+            MirrorConnectState(stage = MirrorConnectStage.ConnectingTcp),
+            MirrorConnectEvent.Failed("TCP 连接失败"),
+        )
+        assertEquals(MirrorConnectStage.Failed, tcpFailure.stage)
+    }
 }

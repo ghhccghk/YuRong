@@ -7,12 +7,16 @@ import kotlinx.coroutines.flow.StateFlow
  * 通用 WiFi 连接管理接口
  */
 interface WifiConnectionManager {
+    val supportsScanAndConnect: Boolean get() = false
+    val supportsNetworkBoundSockets: Boolean get() = false
     val isAvailable: Boolean
     val isEnabled: Boolean
     val connectionState: StateFlow<WifiConnectionState>
     val currentNetwork: StateFlow<WifiNetworkInfo?>
     val scanResults: StateFlow<List<WifiNetworkInfo>>
     val isScanning: StateFlow<Boolean>
+    /** Platform network handle used to route AP-bound sockets. Null means unavailable. */
+    val activeNetworkHandle: Any? get() = null
 
     suspend fun scan(timeoutMs: Long = 10_000)
     suspend fun connect(ssid: String, password: String? = null, bssid: String? = null): Boolean

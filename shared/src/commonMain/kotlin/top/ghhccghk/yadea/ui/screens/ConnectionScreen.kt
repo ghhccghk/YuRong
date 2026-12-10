@@ -24,6 +24,7 @@ import top.ghhccghk.yadea.vehicle.BindingStage
 import top.ghhccghk.yadea.vehicle.VehicleProfile
 import top.ghhccghk.yadea.wifi.P2pStatus
 import top.ghhccghk.yadea.wifi.WifiConnectionState
+import top.ghhccghk.yadea.wifi.isYadeaIcmName
 
 private enum class ConnectionMode {
     AccessPoint,
@@ -38,6 +39,8 @@ fun ConnectionScreen(
     scrollBehavior: AppScrollBehavior? = null,
     // 轻量提示状态由主界面创建后传入，用于回报一次性操作的结果。
     snackbarHostState: AppSnackbarHostState? = null,
+    filterYadeaIcmScanResults: Boolean = true,
+    onFilterYadeaIcmScanResultsChange: (Boolean) -> Unit = {},
 ) {
     // 提示由本页面自己的作用域发起，页面离开组合时挂起的提示会随之取消。
     val feedbackScope = rememberCoroutineScope()
@@ -50,6 +53,7 @@ fun ConnectionScreen(
     var bleQuery by remember { mutableStateOf("") }
 
     val wifiState by viewModel.wifiState.collectAsState()
+    val wifiSupported = viewModel.wifiScanAndConnectSupported
     val wifiIp by viewModel.wifiIp.collectAsState()
     val scanResults by viewModel.scanResults.collectAsState()
     val isScanningWifi by viewModel.isScanningWifi.collectAsState()
@@ -104,6 +108,17 @@ fun ConnectionScreen(
             }
 
             item {
+                AppSection(title = "手动扫描") {
+                    AppSwitchPreference(
+                        checked = filterYadeaIcmScanResults,
+                        onCheckedChange = onFilterYadeaIcmScanResultsChange,
+                        title = "仅显示 YD…ICM 设备",
+                        summary = "同时筛选 AP 热点和 P2P 设备，自动连接仍按当前车辆匹配。",
+                    )
+                }
+            }
+
+            item {
                 // 两种连接方式互斥且都会切换下方内容，用分段选择控件表达比并排的 FilterChip 更准确；
                 // 该组件不注册 nestedScroll，切换时不会影响整页的上下拖动。
                 AppSegmentedControl(
@@ -117,6 +132,15 @@ fun ConnectionScreen(
             }
 
             if (selectedMode == ConnectionMode.AccessPoint) {
+                if (!wifiSupported) {
+                    item {
+                        AppTip(
+                            kind = AppTipKind.Warning,
+                            title = "AP 连接不可用",
+                            message = "当前平台没有提供 Wi-Fi 扫描与系统网络连接能力。",
+                        )
+                    }
+                }
                 if (wifiState == WifiConnectionState.Failed) {
                     item {
                         AppTip(
@@ -203,6 +227,7 @@ fun ConnectionScreen(
                             )
                             // 先按关键字过滤再取前 5 条，避免关键字命中的网络被截断在列表之外。
                             val visibleNetworks = scanResults
+                                .filter { !filterYadeaIcmScanResults || isYadeaIcmName(it.ssid) }
                                 .filter { matchesSearchQuery(wifiQuery, it.ssid) }
                                 .take(5)
                             if (visibleNetworks.isEmpty()) {
@@ -253,7 +278,8 @@ fun ConnectionScreen(
                         }
                         // 名称与地址都参与匹配，过滤只作用于界面列表，不影响 P2P 发现与连接流程。
                         val visibleP2pDevices = p2pDevices.filter {
-                            matchesSearchQuery(p2pQuery, it.name, it.address)
+                            (!filterYadeaIcmScanResults || isYadeaIcmName(it.name)) &&
+                                matchesSearchQuery(p2pQuery, it.name, it.address)
                         }
                         AppText(
                             text = if (p2pQuery.isBlank()) {

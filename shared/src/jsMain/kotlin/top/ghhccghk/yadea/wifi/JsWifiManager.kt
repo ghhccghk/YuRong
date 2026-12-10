@@ -13,8 +13,8 @@ class JsWifiConnectionManager : WifiConnectionManager {
     override val isScanning: StateFlow<Boolean> = _sc.asStateFlow()
     private val _ne = MutableSharedFlow<WifiNetworkEvent>(extraBufferCapacity = 16)
     override val networkEvents: Flow<WifiNetworkEvent> = _ne.asSharedFlow()
-    override val isAvailable = true
-    override val isEnabled = true
+    override val isAvailable = false
+    override val isEnabled = false
 
     override suspend fun scan(timeoutMs: Long) {}
     override suspend fun connect(ssid: String, password: String?, bssid: String?): Boolean = false
@@ -31,7 +31,7 @@ class JsWifiP2pManager : WifiP2pManager {
     override val connectionState: StateFlow<P2pStatus> = _cs.asStateFlow()
     private val _id = MutableStateFlow(false)
     override val isDiscovering: StateFlow<Boolean> = _id.asStateFlow()
-    override val isAvailable = true
+    override val isAvailable = false
     private val _isGroupFormed = MutableStateFlow(false)
     override val isGroupFormed: StateFlow<Boolean> = _isGroupFormed.asStateFlow()
     private val _groupOwnerIp = MutableStateFlow("")

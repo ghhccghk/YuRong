@@ -30,7 +30,8 @@ import top.ghhccghk.yadea.vehicle.VehiclePasswordController
 
 /** 车辆页的子功能。 */
 internal enum class VehicleSection(val label: String) {
-    Info("信息"),
+    Info("车控"),
+    Details("车辆详情"),
     Control("控制"),
     Diagnostics("诊断"),
     Garage("车库"),
@@ -78,17 +79,19 @@ internal fun VehicleHubScreen(
     vehicleControlController: VehicleControlController,
     instrumentThemeController: InstrumentThemeController,
     contentPadding: PaddingValues,
+    showSectionNavigation: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
     val dimensions = AppDesign.dimensions
+    val primarySections = listOf(VehicleSection.Info, VehicleSection.Details)
     LaunchedEffect(status) {
         otaController.updateCurrentVersion(VehicleInfoFormatter.softwareVersion(status))
     }
     Column(modifier = modifier.fillMaxSize().padding(contentPadding)) {
-        AppSegmentedControl(
-            options = VehicleSection.entries.map { it.label },
-            selectedIndex = VehicleSection.entries.indexOf(section),
-            onSelected = { onSectionChange(VehicleSection.entries[it]) },
+        if (showSectionNavigation) AppSegmentedControl(
+            options = primarySections.map { it.label },
+            selectedIndex = primarySections.indexOf(section).coerceAtLeast(0),
+            onSelected = { onSectionChange(primarySections[it]) },
             modifier = Modifier.fillMaxWidth().padding(
                 start = dimensions.pageHorizontalPadding,
                 top = dimensions.controlSpacing,
@@ -113,7 +116,27 @@ internal fun VehicleHubScreen(
                 preferCloud = !connected,
             )
             when (section) {
-                VehicleSection.Info -> VehicleInfoScreen(
+                VehicleSection.Info -> VehicleDashboardScreen(
+                    status = status,
+                    connected = connected,
+                    profile = profile,
+                    cloudTheme = cloudTheme,
+                    vehicleBackgroundContent = vehicleBackgroundContent,
+                    vehicleImageContent = vehicleImageContent,
+                    onOpenDetails = { onSectionChange(VehicleSection.Details) },
+                    controlController = vehicleControlController,
+                    cloudAvailable = cloudControlAvailable,
+                    cloudUnavailableReason = cloudControlUnavailableReason,
+                    powerOn = powerToggleState.powerOn,
+                    keyOn = powerToggleState.keyOn,
+                    cloudStatus = vehicleCloudStatus,
+                    onRefreshCloudStatus = {
+                        profile?.vin?.takeIf { it.isNotBlank() }
+                            ?.let { onRefreshVehicleCloudStatus?.invoke(it) }
+                    },
+                    contentPadding = pagePadding,
+                )
+                VehicleSection.Details -> VehicleInfoScreen(
                     status = status,
                     connected = connected,
                     contentPadding = pagePadding,
@@ -126,6 +149,7 @@ internal fun VehicleHubScreen(
                     refreshing = vehiclesRefreshing,
                     profileErrorMessage = vehiclesErrorMessage,
                     cloudStatus = vehicleCloudStatus,
+                    extendedOnly = true,
                 )
                 VehicleSection.Control -> VehicleControlScreen(
                     controller = vehicleControlController,

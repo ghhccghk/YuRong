@@ -7,6 +7,8 @@ enum class MirrorConnectStage(val label: String) {
     WaitingWifi("等待车端 Wi-Fi"),
     DiscoveringP2p("搜索 P2P 设备"),
     ConnectingP2p("连接 P2P"),
+    ScanningAp("搜索 AP 热点"),
+    ConnectingAp("连接 AP 热点"),
     ConnectingTcp("连接仪表 TCP"),
     Running("投屏中"),
     Failed("失败"),
@@ -27,6 +29,9 @@ sealed interface MirrorConnectEvent {
     data class P2pFindStarted(val expectedMac: String) : MirrorConnectEvent
     data class P2pSelected(val name: String, val address: String) : MirrorConnectEvent
     data object P2pTimeout : MirrorConnectEvent
+    data object ApFallbackStarted : MirrorConnectEvent
+    data class ApSelected(val ssid: String) : MirrorConnectEvent
+    data object ApConnected : MirrorConnectEvent
     data class TcpConnecting(val host: String) : MirrorConnectEvent
     data object TcpConnected : MirrorConnectEvent
     data class Failed(val message: String) : MirrorConnectEvent
@@ -68,8 +73,21 @@ object MirrorConnectFlow {
                 message = "正在连接 ${event.name.ifBlank { event.address }}",
             )
             MirrorConnectEvent.P2pTimeout -> state.copy(
-                stage = MirrorConnectStage.Failed,
-                message = "未找到车辆 P2P 设备，请确认手机支持 Wi-Fi Direct",
+                stage = MirrorConnectStage.ScanningAp,
+                message = "P2P 不可用，正在尝试连接车辆 AP",
+            )
+            MirrorConnectEvent.ApFallbackStarted -> state.copy(
+                stage = MirrorConnectStage.ScanningAp,
+                message = "P2P 发现或连接失败，正在扫描车辆 AP",
+            )
+            is MirrorConnectEvent.ApSelected -> state.copy(
+                stage = MirrorConnectStage.ConnectingAp,
+                message = "正在连接车辆热点 ${event.ssid}",
+            )
+            MirrorConnectEvent.ApConnected -> state.copy(
+                stage = MirrorConnectStage.ConnectingTcp,
+                message = "AP 已连接，正在建立仪表 TCP 链路",
+                targetHost = "192.168.7.1",
             )
             is MirrorConnectEvent.TcpConnecting -> state.copy(
                 stage = MirrorConnectStage.ConnectingTcp,

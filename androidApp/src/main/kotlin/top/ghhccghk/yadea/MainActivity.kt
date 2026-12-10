@@ -488,7 +488,7 @@ class MainActivity : ComponentActivity() {
                     null
                 },
                 startDestination = requestedStartDestination.value
-                    ?: MainScreenStartDestination.Connection,
+                    ?: MainScreenStartDestination.Vehicle,
                 destinationRequest = requestedStartDestination.value,
                 destinationRequestVersion = startDestinationRequestVersion.value,
             )

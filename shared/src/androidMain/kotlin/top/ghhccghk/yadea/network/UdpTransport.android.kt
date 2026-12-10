@@ -6,16 +6,20 @@ import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.InetAddress
 import java.net.SocketException
+import android.net.Network
 
 actual fun createUdpTransport(): UdpTransport = JvmUdpTransport()
 
 class JvmUdpTransport : UdpTransport {
     private var socket: DatagramSocket? = null
     override val isBound: Boolean get() = socket?.isBound == true && socket?.isClosed == false
-    override suspend fun bind(port: Int) {
+    override suspend fun bind(port: Int, networkHandle: Any?) {
         withContext(Dispatchers.IO) {
             close()
-            socket = DatagramSocket(port)
+            socket = DatagramSocket(null).also { datagramSocket ->
+                (networkHandle as? Network)?.bindSocket(datagramSocket)
+                datagramSocket.bind(java.net.InetSocketAddress(port))
+            }
             socket?.soTimeout = 1000; socket?.broadcast = true
         }
     }

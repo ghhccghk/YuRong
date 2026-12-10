@@ -21,21 +21,19 @@ class JvmWifiConnectionManager : WifiConnectionManager {
     override val isScanning: StateFlow<Boolean> = _isScanning.asStateFlow()
     private val _networkEvents = MutableSharedFlow<WifiNetworkEvent>(extraBufferCapacity = 16)
     override val networkEvents: Flow<WifiNetworkEvent> = _networkEvents.asSharedFlow()
-    override val isAvailable: Boolean = true
-    override val isEnabled: Boolean = true
+    override val isAvailable: Boolean = false
+    override val isEnabled: Boolean = false
 
     override suspend fun scan(timeoutMs: Long) {
         _isScanning.value = true
-        // TODO: netsh wlan show networks / nmcli dev wifi list
+        _networkEvents.emit(WifiNetworkEvent.Error("当前桌面适配器不支持 Wi-Fi 扫描"))
         _isScanning.value = false
     }
 
     override suspend fun connect(ssid: String, password: String?, bssid: String?): Boolean {
-        _connectionState.value = WifiConnectionState.Connecting
-        // TODO: netsh wlan connect / nmcli dev wifi connect
-        _connectionState.value = WifiConnectionState.Connected
-        _currentNetwork.value = WifiNetworkInfo(ssid, bssid ?: "")
-        return true
+        _connectionState.value = WifiConnectionState.Failed
+        _networkEvents.emit(WifiNetworkEvent.Error("当前桌面适配器不支持 Wi-Fi 连接"))
+        return false
     }
 
     override suspend fun connect(profile: WifiProfile): Boolean =
@@ -57,7 +55,7 @@ class JvmWifiP2pManager : WifiP2pManager {
     override val connectionState: StateFlow<P2pStatus> = _connectionState.asStateFlow()
     private val _isDiscovering = MutableStateFlow(false)
     override val isDiscovering: StateFlow<Boolean> = _isDiscovering.asStateFlow()
-    override val isAvailable: Boolean = true
+    override val isAvailable: Boolean = false
     override val isGroupFormed = kotlinx.coroutines.flow.MutableStateFlow(false).asStateFlow()
     override val groupOwnerIp = kotlinx.coroutines.flow.MutableStateFlow("").asStateFlow()
 
@@ -67,10 +65,7 @@ class JvmWifiP2pManager : WifiP2pManager {
         _isDiscovering.value = false
     }
 
-    override suspend fun connect(device: P2pDevice): Boolean {
-        _connectionState.value = P2pStatus.Connected
-        return true
-    }
+    override suspend fun connect(device: P2pDevice): Boolean = false
 
     override suspend fun disconnect() {
         _connectionState.value = P2pStatus.Available

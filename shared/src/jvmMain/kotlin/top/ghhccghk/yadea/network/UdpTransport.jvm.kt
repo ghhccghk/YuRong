@@ -12,7 +12,7 @@ actual fun createUdpTransport(): UdpTransport = JvmUdpTransport()
 class JvmUdpTransport : UdpTransport {
     private var socket: DatagramSocket? = null
     override val isBound: Boolean get() = socket?.isBound == true && socket?.isClosed == false
-    override suspend fun bind(port: Int) {
+    override suspend fun bind(port: Int, networkHandle: Any?) {
         withContext(Dispatchers.IO) {
             close()
             socket = DatagramSocket(port)
