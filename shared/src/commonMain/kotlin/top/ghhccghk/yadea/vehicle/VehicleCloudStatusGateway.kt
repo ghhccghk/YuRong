@@ -321,16 +321,41 @@ class VehicleCloudStatusController(
     private val _state = MutableStateFlow<VehicleCloudStatus?>(null)
     val state: StateFlow<VehicleCloudStatus?> = _state.asStateFlow()
     private var job: Job? = null
+    private var activeVin: String? = null
+    private var pendingVin: String? = null
+    private var stateVin: String? = null
 
     /** 刷新失败时保留上一次云端状态，避免未连接 BLE 时页面闪回空值。 */
     fun refresh(vin: String) {
         val normalizedVin = vin.trim()
         if (normalizedVin.isBlank()) return
-        if (job?.isActive == true) return
+        if (activeVin == normalizedVin && pendingVin == null && job?.isActive == true) return
+        if (job?.isActive == true) {
+            pendingVin = normalizedVin
+            if (stateVin != normalizedVin) {
+                stateVin = normalizedVin
+                _state.value = null
+            }
+            return
+        }
+        if (stateVin != normalizedVin) {
+            stateVin = normalizedVin
+            _state.value = null
+        }
+        activeVin = normalizedVin
         job = scope.launch {
-            runCatching { gateway.load(normalizedVin) }
-                .getOrNull()
-                ?.let { _state.value = it }
+            var vinToLoad: String? = normalizedVin
+            while (true) {
+                val requestedVin = vinToLoad ?: break
+                activeVin = requestedVin
+                val result = runCatching { gateway.load(requestedVin) }.getOrNull()
+                if (pendingVin == null && stateVin == requestedVin && result != null) {
+                    _state.value = result
+                }
+                vinToLoad = pendingVin
+                pendingVin = null
+            }
+            activeVin = null
         }
     }
 }
