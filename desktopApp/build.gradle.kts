@@ -22,7 +22,7 @@ compose.desktop {
         nativeDistributions {
             targetFormats(TargetFormat.Dmg, TargetFormat.Msi, TargetFormat.Deb)
             packageName = "top.ghhccghk.yadea"
-            packageVersion = "1.0.0"
+            packageVersion = libs.versions.appRelease.get()
         }
     }
 }

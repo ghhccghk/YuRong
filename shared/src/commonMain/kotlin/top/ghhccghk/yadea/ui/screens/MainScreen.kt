@@ -28,6 +28,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.key
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -135,6 +136,7 @@ fun MainScreen(
     startDestination: MainScreenStartDestination = MainScreenStartDestination.Vehicle,
     destinationRequest: MainScreenStartDestination? = null,
     destinationRequestVersion: Int = 0,
+    appVersion: String? = DefaultAppVersion,
 ) {
     val resolvedPreferences = preferences ?: remember { AppPreferences(InMemoryPreferenceStore()) }
     val appearanceState = rememberAppAppearance(resolvedPreferences)
@@ -485,6 +487,7 @@ fun MainScreen(
             onNavigate = { routeStack = navigateToMainRoute(routeStack, it) },
             onSelectTab = { routeStack = selectMainTab(it) },
             onBack = { routeStack = popMainRoute(routeStack) },
+            appVersion = appVersion,
             vehicleStatus = vehicleStatus,
             vehicleConnected = vehicleConnected,
             vehicleProfile = vehicleProfile,
@@ -565,6 +568,7 @@ private fun MainScreenContent(
     onNavigate: (MainRoute) -> Unit,
     onSelectTab: (MainTab) -> Unit,
     onBack: () -> Unit,
+    appVersion: String?,
     vehicleStatus: TtpInfo?,
     vehicleConnected: Boolean,
     vehicleProfile: VehicleProfile?,
@@ -613,6 +617,7 @@ private fun MainScreenContent(
         )
     }
     val route = routeStack.last()
+    val uriHandler = LocalUriHandler.current
 
     // BLE 连接在页面内没有断开入口，这里把它提升为连接页的顶栏动作，
     // 并用确认弹窗避免误触；断开逻辑仍复用 AppViewModel 的既有方法。
@@ -678,6 +683,14 @@ private fun MainScreenContent(
         MainDestinationContent(
             route = route,
             onNavigate = onNavigate,
+            appVersion = appVersion,
+            onOpenProjectSource = {
+                runCatching {
+                    uriHandler.openUri(YuRongSourceUrl)
+                }.onFailure {
+                    feedbackScope.launch { snackbarHostState.showSnackbar("无法打开项目源码链接") }
+                }
+            },
             viewModel = viewModel,
             appearance = appearance,
             onAppearanceChange = onAppearanceChange,
@@ -793,6 +806,8 @@ fun appPagePadding(scaffoldPadding: PaddingValues): PaddingValues {
 private fun MainDestinationContent(
     route: MainRoute,
     onNavigate: (MainRoute) -> Unit,
+    appVersion: String?,
+    onOpenProjectSource: () -> Unit,
     viewModel: AppViewModel,
     appearance: AppAppearance,
     onAppearanceChange: (AppAppearance) -> Unit,
@@ -903,6 +918,11 @@ private fun MainDestinationContent(
                     systemAccentColor = systemAccentColor,
                 )
             }
+            route == MainRoute.About -> AboutScreen(
+                version = appVersion,
+                onOpenProjectSource = onOpenProjectSource,
+                contentPadding = contentPadding,
+            )
             else -> {
                 MoreMenuScreen(
                     contentPadding = contentPadding,
@@ -941,6 +961,7 @@ private fun MoreMenuScreen(
         item {
             AppSection(title = "应用") {
                 AppActionPreference(title = MainRoute.AppSettings.title, onClick = { onSelect(MainRoute.AppSettings) })
+                AppActionPreference(title = MainRoute.About.title, onClick = { onSelect(MainRoute.About) })
             }
         }
     }

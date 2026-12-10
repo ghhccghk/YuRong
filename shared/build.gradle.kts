@@ -8,6 +8,33 @@ plugins {
     alias(libs.plugins.composeCompiler)
 }
 
+abstract class GenerateAppInfo : DefaultTask() {
+    @get:Input
+    abstract val versionName: Property<String>
+
+    @get:OutputDirectory
+    abstract val outputDirectory: DirectoryProperty
+
+    @TaskAction
+    fun generate() {
+        val output = outputDirectory.file("AppBuildVersion.kt").get().asFile
+        output.parentFile.mkdirs()
+        val version = versionName.get()
+        output.writeText(
+            """
+            package top.ghhccghk.yadea.ui
+
+            internal const val DefaultAppVersion = "$version"
+            """.trimIndent() + "\n",
+        )
+    }
+}
+
+val generateAppInfo = tasks.register<GenerateAppInfo>("generateAppInfo") {
+    versionName.set(libs.versions.appRelease)
+    outputDirectory.set(layout.buildDirectory.dir("generated/app-info"))
+}
+
 kotlin {
     listOf(
         iosArm64(),
@@ -54,6 +81,9 @@ kotlin {
     }
 
     sourceSets {
+        commonMain {
+            kotlin.srcDir(generateAppInfo.flatMap { it.outputDirectory })
+        }
         androidMain.dependencies {
             implementation(libs.androidx.camera.lifecycle)
             implementation(libs.androidx.camera.camera2)

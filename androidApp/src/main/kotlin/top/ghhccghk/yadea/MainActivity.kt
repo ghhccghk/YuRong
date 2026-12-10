@@ -461,6 +461,7 @@ class MainActivity : ComponentActivity() {
                 mediaSourcePicker = mediaSourcePicker,
                 instrumentImagePicker = instrumentImagePicker,
                 preferences = appPreferences,
+                appVersion = packageInfo.versionName,
                 onOpenExternalUrl = { url ->
                     runCatching {
                         startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))

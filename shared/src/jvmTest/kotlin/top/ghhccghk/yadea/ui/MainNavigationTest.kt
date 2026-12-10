@@ -52,4 +52,13 @@ class MainNavigationTest {
 
         assertEquals(settings, popMainRoute(diagnostics))
     }
+
+    @Test
+    fun aboutBelongsToMoreAndReturnsToItsMenu() {
+        val more = selectMainTab(MainTab.More)
+        val about = navigateToMainRoute(more, MainRoute.About)
+
+        assertEquals(MainTab.More, about.last().tab)
+        assertEquals(more, popMainRoute(about))
+    }
 }

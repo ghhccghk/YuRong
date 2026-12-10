@@ -35,6 +35,7 @@ internal enum class MainRoute(
     ConnectionMirror(MainTab.Connection, "投屏", connectionSection = ConnectionSection.Mirror),
     MoreMenu(MainTab.More, "更多"),
     AppSettings(MainTab.More, "应用设置"),
+    About(MainTab.More, "关于"),
 }
 
 internal fun VehicleSection.toMainRoute(): MainRoute = when (this) {
