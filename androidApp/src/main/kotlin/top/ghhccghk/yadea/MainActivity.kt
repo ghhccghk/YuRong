@@ -127,7 +127,11 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        handleStartDestinationIntent(intent)
+        if (savedInstanceState == null) {
+            handleStartDestinationIntent(intent)
+        } else {
+            startDestinationRequestVersion.value = savedInstanceState.getInt(STATE_DESTINATION_REQUEST_VERSION)
+        }
         initAndroidFileLogger(applicationContext)
         AndroidInstrumentImageContext.init(applicationContext)
         AndroidImageCacheContext.init(applicationContext)
@@ -501,6 +505,11 @@ class MainActivity : ComponentActivity() {
         handleStartDestinationIntent(intent)
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putInt(STATE_DESTINATION_REQUEST_VERSION, startDestinationRequestVersion.value)
+        super.onSaveInstanceState(outState)
+    }
+
     private fun handleStartDestinationIntent(intent: Intent?) {
         val destinationName = intent
             ?.getStringExtra(EXTRA_START_DESTINATION)
@@ -541,6 +550,7 @@ class MainActivity : ComponentActivity() {
     }
 
     companion object {
+        private const val STATE_DESTINATION_REQUEST_VERSION = "destination_request_version"
         const val EXTRA_START_DESTINATION = "top.ghhccghk.yadea.START_DESTINATION"
     }
 }

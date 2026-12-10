@@ -41,6 +41,8 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.extended.Back
 import top.yukonga.miuix.kmp.blur.BlurDefaults
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
@@ -245,8 +247,7 @@ fun AppScaffold(
  *
  * 两套风格的职责划分不同：
  * - Miuix 使用原生 [MiuixTopAppBar]，标题与操作都放在原生顶栏里。
- * - Material 3 的页面标题仍由页面内容里的 AppPageHeader 承担；只有提供 [actions] 时
- *   才渲染一个不显示标题的顶栏来承载操作，避免标题重复显示。
+ * - Material 3 的页面标题由 AppPageHeader 承担。提供返回或其他操作时，渲染一个承载这些操作的顶栏。
  *
  * @param title 页面标题，Miuix 模式下显示在原生顶栏。
  * @param actions 页面级操作，例如图标按钮；为空时不渲染任何操作。
@@ -261,27 +262,38 @@ fun AppTopBar(
     modifier: Modifier = Modifier,
     actions: (@Composable RowScope.() -> Unit)? = null,
     scrollBehavior: AppScrollBehavior? = null,
+    onBack: (() -> Unit)? = null,
 ) {
+    val navigationIcon: @Composable () -> Unit = {
+        if (onBack != null) {
+            AppIconButton(
+                icon = MiuixIcons.Back,
+                contentDescription = "返回",
+                onClick = onBack,
+            )
+        }
+    }
     AppStyleContent(
         material = {
             // Material 3 只有存在页面级操作时才渲染原生顶栏；这里把“顶栏是否真实渲染”同步给滚动
             // 行为，避免顶栏缺席时原生 enterAlways 行为仍把内容区的拖动全部吃掉（详见 AppScrollBehavior）。
-            val materialTopBarPresent = actions != null
+            val materialTopBarPresent = actions != null || onBack != null
             DisposableEffect(scrollBehavior, materialTopBarPresent) {
                 scrollBehavior?.setMaterialTopBarPresent(materialTopBarPresent)
                 onDispose { scrollBehavior?.setMaterialTopBarPresent(false) }
             }
-            if (actions != null) {
+            if (materialTopBarPresent) {
                 TopAppBar(
                     // 标题交给页面内的 AppPageHeader，这里只承载页面级操作。
                     title = {},
                     modifier = modifier,
+                    navigationIcon = navigationIcon,
                     colors = TopAppBarDefaults.topAppBarColors(
                         containerColor = AppDesign.colors.background,
                         actionIconContentColor = AppDesign.colors.onBackground,
                     ),
                     scrollBehavior = scrollBehavior?.material,
-                    actions = { actions() },
+                    actions = { actions?.invoke(this) },
                 )
             }
         },
@@ -300,6 +312,7 @@ fun AppTopBar(
                     color = topBarColor,
                     titleColor = titleColor,
                     largeTitleColor = titleColor,
+                    navigationIcon = navigationIcon,
                     actions = { actions?.invoke(this) },
                     scrollBehavior = scrollBehavior?.miuix,
                 )
@@ -316,6 +329,7 @@ fun AppTopBar(
                     color = topBarColor.copy(alpha = MiuixTopBarBlurTintAlpha),
                     titleColor = titleColor,
                     largeTitleColor = titleColor,
+                    navigationIcon = navigationIcon,
                     actions = { actions?.invoke(this) },
                     scrollBehavior = scrollBehavior?.miuix,
                 )

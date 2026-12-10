@@ -23,9 +23,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.key
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -82,52 +84,14 @@ import top.yukonga.miuix.kmp.icon.extended.Close
 import top.yukonga.miuix.kmp.icon.extended.ListView
 import top.yukonga.miuix.kmp.icon.extended.Phone
 import top.yukonga.miuix.kmp.icon.extended.SearchDevice
-import top.yukonga.miuix.kmp.icon.extended.Settings
-
-enum class MainScreenStartDestination {
-    Connection,
-    Vehicle,
-    Settings,
-}
-
-private enum class MainDestination(
-    val label: String,
-    val icon: ImageVector,
-) {
-    Device("车辆", MiuixIcons.Phone),
-    Connection("连接", MiuixIcons.SearchDevice),
-    More("更多", MiuixIcons.ListView),
-}
 
 internal fun carSettingsModelKey(profile: VehicleProfile?) =
     Triple(profile?.bikeModelId, profile?.modelNo, profile?.seriesCode)
 
-private fun MainScreenStartDestination.toMainDestination(): MainDestination = when (this) {
-    MainScreenStartDestination.Vehicle -> MainDestination.Device
-    MainScreenStartDestination.Connection -> MainDestination.Connection
-    MainScreenStartDestination.Settings -> MainDestination.More
-}
-
-/**
- * 连接页的两个子功能。
- *
- * 合并后「投屏」不再是顶层入口，而是连接页下的子功能，
- * 与「设备连接」共用同一个脚手架、顶栏动作和滚动宿主。
- */
-private enum class ConnectionSection(val label: String) {
-    Device("设备连接"),
-    Mirror("投屏"),
-}
-
-private enum class MoreSection(val label: String, val vehicleSection: VehicleSection? = null) {
-    Diagnostics("诊断", VehicleSection.Diagnostics),
-    Garage("车库", VehicleSection.Garage),
-    VehicleSettings("车辆设置", VehicleSection.Settings),
-    Instrument("仪表", VehicleSection.Instrument),
-    Ota("OTA", VehicleSection.Ota),
-    Account("账号", VehicleSection.Account),
-    AppSettings("应用设置"),
-}
+private val mainRouteStackSaver = listSaver<List<MainRoute>, String>(
+    save = { stack -> stack.map { it.name } },
+    restore = { names -> names.map(MainRoute::valueOf) },
+)
 
 @Composable
 fun MainScreen(
@@ -488,16 +452,14 @@ fun MainScreen(
         }
     }
 
-    var selectedDestination by remember {
-        mutableStateOf(startDestination.toMainDestination())
+    var routeStack by rememberSaveable(stateSaver = mainRouteStackSaver) {
+        mutableStateOf(initialMainStack(startDestination))
     }
-    var moreSection by remember(startDestination) {
-        mutableStateOf(if (startDestination == MainScreenStartDestination.Settings) MoreSection.AppSettings else null)
-    }
-    LaunchedEffect(destinationRequestVersion) {
-        destinationRequest?.let {
-            selectedDestination = it.toMainDestination()
-            moreSection = if (it == MainScreenStartDestination.Settings) MoreSection.AppSettings else null
+    var handledRequestVersion by rememberSaveable { mutableStateOf<Int?>(null) }
+    LaunchedEffect(destinationRequest, destinationRequestVersion) {
+        if (destinationRequest != null && handledRequestVersion != destinationRequestVersion) {
+            routeStack = initialMainStack(destinationRequest)
+            handledRequestVersion = destinationRequestVersion
         }
     }
     val extractedVehicleSeedArgb = vehicleBackgroundSeedColorArgb
@@ -519,12 +481,10 @@ fun MainScreen(
             appearance = appearanceState.value,
             onAppearanceChange = { appearanceState.value = it },
             systemAccentColor = systemAccentColor,
-            selectedDestination = selectedDestination,
-            onDestinationChange = {
-                selectedDestination = it
-            },
-            moreSection = moreSection,
-            onMoreSectionChange = { moreSection = it },
+            routeStack = routeStack,
+            onNavigate = { routeStack = navigateToMainRoute(routeStack, it) },
+            onSelectTab = { routeStack = selectMainTab(it) },
+            onBack = { routeStack = popMainRoute(routeStack) },
             vehicleStatus = vehicleStatus,
             vehicleConnected = vehicleConnected,
             vehicleProfile = vehicleProfile,
@@ -601,10 +561,10 @@ private fun MainScreenContent(
     appearance: AppAppearance,
     onAppearanceChange: (AppAppearance) -> Unit,
     systemAccentColor: androidx.compose.ui.graphics.Color? = null,
-    selectedDestination: MainDestination,
-    onDestinationChange: (MainDestination) -> Unit,
-    moreSection: MoreSection?,
-    onMoreSectionChange: (MoreSection?) -> Unit,
+    routeStack: List<MainRoute>,
+    onNavigate: (MainRoute) -> Unit,
+    onSelectTab: (MainTab) -> Unit,
+    onBack: () -> Unit,
     vehicleStatus: TtpInfo?,
     vehicleConnected: Boolean,
     vehicleProfile: VehicleProfile?,
@@ -642,32 +602,33 @@ private fun MainScreenContent(
     filterYadeaIcmScanResults: Boolean,
     onFilterYadeaIcmScanResultsChange: (Boolean) -> Unit,
 ) {
-    val navigationItems = MainDestination.entries.map {
+    val navigationItems = MainTab.entries.map {
         AppNavigationItem(
             label = it.label,
-            icon = it.icon,
+            icon = when (it) {
+                MainTab.Vehicle -> MiuixIcons.Phone
+                MainTab.Connection -> MiuixIcons.SearchDevice
+                MainTab.More -> MiuixIcons.ListView
+            },
         )
     }
+    val route = routeStack.last()
 
     // BLE 连接在页面内没有断开入口，这里把它提升为连接页的顶栏动作，
     // 并用确认弹窗避免误触；断开逻辑仍复用 AppViewModel 的既有方法。
     val bleState by viewModel.bleState.collectAsState()
-    var confirmBleDisconnect by remember { mutableStateOf(false) }
+    var confirmBleDisconnect by remember(route) { mutableStateOf(false) }
     // 投屏日志属于次级信息，改为顶栏动作 + 底部面板，避免长期占用页面空间。
     val debugLog by viewModel.debugLog.collectAsState()
-    var showMirrorLog by remember { mutableStateOf(false) }
-    // 连接页内的子功能（设备连接 / 投屏）；离开连接页后保留选择，返回时回到原来的子页。
-    var connectionSection by remember { mutableStateOf(ConnectionSection.Device) }
-    var vehicleSection by remember { mutableStateOf(VehicleSection.Info) }
+    var showMirrorLog by remember(route) { mutableStateOf(false) }
     // 顶栏滚动行为由页面创建一次，再分别交给脚手架与顶栏；两种风格各自使用原生实现。
-    val scrollBehavior = rememberAppScrollBehavior()
+    val scrollBehavior = key(route) { rememberAppScrollBehavior() }
     // 轻量提示状态同样在页面顶层创建一次：宿主挂在脚手架上，各页面共用同一个状态。
     val snackbarHostState = rememberAppSnackbarHostState()
     val feedbackScope = rememberCoroutineScope()
     val topBarActions: (@Composable RowScope.() -> Unit)? = when {
         // 断开 BLE 只与设备连接子页相关，切到投屏子页时收起，避免误触。
-        selectedDestination == MainDestination.Connection &&
-            connectionSection == ConnectionSection.Device &&
+        route.connectionSection == ConnectionSection.Device &&
             bleState == BleConnectionState.Connected -> {
             {
                 AppIconButton(
@@ -678,8 +639,7 @@ private fun MainScreenContent(
             }
         }
 
-        selectedDestination == MainDestination.Connection &&
-            connectionSection == ConnectionSection.Mirror -> {
+        route.connectionSection == ConnectionSection.Mirror -> {
             {
                 AppIconButton(
                     icon = MiuixIcons.ListView,
@@ -692,42 +652,19 @@ private fun MainScreenContent(
         else -> null
     }
 
-    // 系统返回手势：非连接页先回到连接页；连接页的投屏子页先回到设备子页；
-    // 连接页的设备子页不拦截，直接把事件交回系统处理（Android 13+ 会播放预测性返回动画）。
-    val canNavigateBack = (selectedDestination == MainDestination.More && moreSection != null) ||
-        selectedDestination != MainDestination.Connection ||
-        connectionSection != ConnectionSection.Device ||
-        (selectedDestination == MainDestination.Device && vehicleSection != VehicleSection.Info)
-    AppBackHandler(enabled = canNavigateBack) {
-        when {
-            selectedDestination == MainDestination.More && moreSection != null -> onMoreSectionChange(null)
-            selectedDestination == MainDestination.Device && moreSection != null -> {
-                onDestinationChange(MainDestination.More)
-                onMoreSectionChange(null)
-            }
-            selectedDestination == MainDestination.Device &&
-                vehicleSection != VehicleSection.Info -> vehicleSection = VehicleSection.Info
-            selectedDestination != MainDestination.Connection ->
-                onDestinationChange(MainDestination.Connection)
-            else -> connectionSection = ConnectionSection.Device
-        }
-    }
+    AppBackHandler(enabled = routeStack.size > 1, onBack = onBack)
 
     // 宽屏自动换成侧边导航栏，窄屏保持底部导航；两种布局共用同一份导航项与回调。
     AppAdaptiveScaffold(
         navigationItems = navigationItems,
-        selectedIndex = selectedDestination.ordinal,
-        onSelected = {
-            onMoreSectionChange(null)
-            onDestinationChange(MainDestination.entries[it])
-        },
+        selectedIndex = route.tab.ordinal,
+        onSelected = { onSelectTab(MainTab.entries[it]) },
         topBar = {
             AppTopBar(
-                title = if (moreSection != null) {
-                    moreSection.label
-                } else selectedDestination.label,
+                title = route.title,
                 actions = topBarActions,
                 scrollBehavior = scrollBehavior,
+                onBack = onBack.takeIf { routeStack.size > 1 },
             )
         },
         // 悬浮底栏是 Miuix 专属外观选项，Material 3 下该开关不生效。
@@ -739,18 +676,12 @@ private fun MainScreenContent(
         blurEnabled = appearance.blurEnabled,
     ) { padding ->
         MainDestinationContent(
-            destination = selectedDestination,
-            onDestinationChange = onDestinationChange,
-            moreSection = moreSection,
-            onMoreSectionChange = onMoreSectionChange,
-            connectionSection = connectionSection,
-            onConnectionSectionChange = { connectionSection = it },
+            route = route,
+            onNavigate = onNavigate,
             viewModel = viewModel,
             appearance = appearance,
             onAppearanceChange = onAppearanceChange,
             systemAccentColor = systemAccentColor,
-            vehicleSection = vehicleSection,
-            onVehicleSectionChange = { vehicleSection = it },
             vehicleStatus = vehicleStatus,
             vehicleConnected = vehicleConnected &&
                 bleState == BleConnectionState.Connected,
@@ -800,8 +731,7 @@ private fun MainScreenContent(
 
     AppBottomSheet(
         // 离开投屏子页时面板自动关闭，避免切页后仍停留在旧的日志内容上。
-        show = showMirrorLog && selectedDestination == MainDestination.Connection &&
-            connectionSection == ConnectionSection.Mirror,
+        show = showMirrorLog && route.connectionSection == ConnectionSection.Mirror,
         onDismissRequest = { showMirrorLog = false },
         title = "调试日志",
     ) {
@@ -861,18 +791,12 @@ fun appPagePadding(scaffoldPadding: PaddingValues): PaddingValues {
 
 @Composable
 private fun MainDestinationContent(
-    destination: MainDestination,
-    onDestinationChange: (MainDestination) -> Unit,
-    moreSection: MoreSection?,
-    onMoreSectionChange: (MoreSection?) -> Unit,
-    connectionSection: ConnectionSection,
-    onConnectionSectionChange: (ConnectionSection) -> Unit,
+    route: MainRoute,
+    onNavigate: (MainRoute) -> Unit,
     viewModel: AppViewModel,
     appearance: AppAppearance,
     onAppearanceChange: (AppAppearance) -> Unit,
     systemAccentColor: androidx.compose.ui.graphics.Color? = null,
-    vehicleSection: VehicleSection,
-    onVehicleSectionChange: (VehicleSection) -> Unit,
     vehicleStatus: TtpInfo?,
     vehicleConnected: Boolean,
     vehicleProfile: VehicleProfile?,
@@ -915,13 +839,12 @@ private fun MainDestinationContent(
     snackbarHostState: AppSnackbarHostState? = null,
 ) {
     Box(modifier = modifier.fillMaxSize()) {
-        when (destination) {
-            // 连接页承载两个子功能：设备连接与投屏。
-            MainDestination.Connection -> ConnectionHubScreen(
-                section = connectionSection,
+        when {
+            route.connectionSection != null -> ConnectionHubScreen(
+                section = route.connectionSection,
                 // Hub 只消费 Scaffold 的系统栏避让；子页面的 LazyColumn 各自提供页面级留白。
                 contentPadding = contentPadding,
-                onSectionChange = onConnectionSectionChange,
+                onSectionChange = { onNavigate(it.toMainRoute()) },
                 viewModel = viewModel,
                 profiles = vehicleProfiles,
                 scrollBehavior = scrollBehavior,
@@ -929,9 +852,9 @@ private fun MainDestinationContent(
                 filterYadeaIcmScanResults = filterYadeaIcmScanResults,
                 onFilterYadeaIcmScanResultsChange = onFilterYadeaIcmScanResultsChange,
             )
-            MainDestination.Device -> VehicleHubScreen(
-                section = vehicleSection,
-                onSectionChange = onVehicleSectionChange,
+            route.vehicleSection != null -> VehicleHubScreen(
+                section = route.vehicleSection,
+                onSectionChange = { onNavigate(it.toMainRoute()) },
                 status = vehicleStatus,
                 connected = vehicleConnected,
                 profile = vehicleProfile,
@@ -961,9 +884,9 @@ private fun MainDestinationContent(
                 vehicleControlController = vehicleControlController,
                 instrumentThemeController = viewModel.instrumentTheme,
                 contentPadding = contentPadding,
-                showSectionNavigation = moreSection == null,
+                showSectionNavigation = route == MainRoute.VehicleHome || route == MainRoute.VehicleDetails,
             )
-            MainDestination.More -> if (moreSection == MoreSection.AppSettings) {
+            route == MainRoute.AppSettings -> {
                 SettingsScreen(
                     appearance = appearance,
                     contentPadding = appPagePadding(contentPadding),
@@ -979,16 +902,11 @@ private fun MainDestinationContent(
                     onVehicleForegroundServiceChange = onVehicleForegroundServiceChange,
                     systemAccentColor = systemAccentColor,
                 )
-            } else {
+            }
+            else -> {
                 MoreMenuScreen(
                     contentPadding = contentPadding,
-                    onSelect = { section ->
-                        onMoreSectionChange(section)
-                        section.vehicleSection?.let { vehicleSection ->
-                            onVehicleSectionChange(vehicleSection)
-                            onDestinationChange(MainDestination.Device)
-                        }
-                    },
+                    onSelect = onNavigate,
                 )
             }
         }
@@ -998,9 +916,10 @@ private fun MainDestinationContent(
 @Composable
 private fun MoreMenuScreen(
     contentPadding: PaddingValues,
-    onSelect: (MoreSection) -> Unit,
+    onSelect: (MainRoute) -> Unit,
 ) {
     val dimensions = AppDesign.dimensions
+    val vehiclePages = MainRoute.entries.filter { it.tab == MainTab.More && it.vehicleSection != null }
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = appPagePadding(contentPadding),
@@ -1009,23 +928,19 @@ private fun MoreMenuScreen(
         item { AppPageHeader(title = "更多", subtitle = "车辆管理与应用功能") }
         item {
             AppSection(title = "车辆管理") {
-                MoreSection.entries.filter { it.vehicleSection != null }.forEachIndexed { index, section ->
+                vehiclePages.forEachIndexed { index, route ->
                     AppListRow(
-                        title = section.label,
+                        title = route.title,
                         value = "›",
-                        showDivider = index < MoreSection.entries.count { it.vehicleSection != null } - 1,
-                        onClick = { onSelect(section) },
+                        showDivider = index < vehiclePages.lastIndex,
+                        onClick = { onSelect(route) },
                     )
                 }
             }
         }
         item {
             AppSection(title = "应用") {
-                AppListRow(
-                    title = MoreSection.AppSettings.label,
-                    value = "›",
-                    onClick = { onSelect(MoreSection.AppSettings) },
-                )
+                AppActionPreference(title = MainRoute.AppSettings.title, onClick = { onSelect(MainRoute.AppSettings) })
             }
         }
     }
