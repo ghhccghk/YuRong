@@ -899,7 +899,6 @@ private fun MainDestinationContent(
                 vehicleControlController = vehicleControlController,
                 instrumentThemeController = viewModel.instrumentTheme,
                 contentPadding = contentPadding,
-                showSectionNavigation = route == MainRoute.VehicleHome || route == MainRoute.VehicleDetails,
             )
             route == MainRoute.AppSettings -> {
                 SettingsScreen(

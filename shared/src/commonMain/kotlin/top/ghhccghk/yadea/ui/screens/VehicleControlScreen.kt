@@ -33,11 +33,19 @@ fun VehicleControlScreen(
     val state by controller.state.collectAsState()
     val dimensions = AppDesign.dimensions
     var pendingDanger by remember { mutableStateOf<VehicleControlCommand?>(null) }
+    var showMechanicalKeyNotice by remember { mutableStateOf(false) }
     val ready = state.busyCommand == null
     fun commandEnabled(command: VehicleControlCommand): Boolean =
         ready && controller.canSend(command)
     fun send(command: VehicleControlCommand) {
         controller.send(command)
+    }
+    fun requestPowerOrLock(command: VehicleControlCommand) {
+        if (keyOn == true) {
+            showMechanicalKeyNotice = true
+        } else if (commandEnabled(command)) {
+            send(command)
+        }
     }
 
     LazyColumn(
@@ -121,8 +129,8 @@ fun VehicleControlScreen(
                         modifier = Modifier.weight(1f),
                     ) { AppText("开锁") }
                     AppButton(
-                        onClick = { send(VehicleControlCommand.LOCK) },
-                        enabled = commandEnabled(VehicleControlCommand.LOCK),
+                        onClick = { requestPowerOrLock(VehicleControlCommand.LOCK) },
+                        enabled = ready && (keyOn == true || controller.canSend(VehicleControlCommand.LOCK)),
                         modifier = Modifier.weight(1f),
                     ) { AppText("锁车") }
                 }
@@ -157,11 +165,7 @@ fun VehicleControlScreen(
                 AppSwitchPreference(
                     checked = powerOn == true,
                     onCheckedChange = { checked ->
-                        if (checked) {
-                            send(VehicleControlCommand.POWER_ON)
-                        } else {
-                            send(VehicleControlCommand.POWER_OFF)
-                        }
+                        requestPowerOrLock(if (checked) VehicleControlCommand.POWER_ON else VehicleControlCommand.POWER_OFF)
                     },
                     title = "车辆电源",
                     summary = when {
@@ -170,14 +174,10 @@ fun VehicleControlScreen(
                         powerOn == false -> "车辆已关机，打开将发送开机指令"
                         else -> "电源状态未知，打开将发送开机指令"
                     },
-                    enabled = keyOn != true && ready &&
-                        commandEnabled(
-                            if (powerOn == true) {
-                                VehicleControlCommand.POWER_OFF
-                            } else {
-                                VehicleControlCommand.POWER_ON
-                            },
-                        ),
+                    enabled = ready &&
+                        (keyOn == true || controller.canSend(
+                            if (powerOn == true) VehicleControlCommand.POWER_OFF else VehicleControlCommand.POWER_ON,
+                        )),
                 )
                 AppListRow(
                     title = "机械钥匙",
@@ -227,6 +227,11 @@ fun VehicleControlScreen(
         }
     }
 
+    VehicleMechanicalKeyNotice(
+        show = showMechanicalKeyNotice,
+        onDismiss = { showMechanicalKeyNotice = false },
+    )
+
     AppAlertDialog(
         show = pendingDanger != null,
         title = "确认清零 ODO",
@@ -238,5 +243,18 @@ fun VehicleControlScreen(
             pendingDanger = null
             command?.let(::send)
         },
+    )
+}
+
+@Composable
+internal fun VehicleMechanicalKeyNotice(show: Boolean, onDismiss: () -> Unit) {
+    AppAlertDialog(
+        show = show,
+        title = "请使用机械钥匙关机",
+        message = "车辆由机械钥匙开机，请使用机械钥匙关闭车辆电源。",
+        onDismissRequest = onDismiss,
+        confirmText = "知道了",
+        dismissText = null,
+        onConfirm = onDismiss,
     )
 }

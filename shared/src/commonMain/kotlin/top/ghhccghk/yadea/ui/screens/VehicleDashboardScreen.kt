@@ -1,11 +1,15 @@
 package top.ghhccghk.yadea.ui
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -13,7 +17,15 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.path
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.unit.dp
 import top.ghhccghk.yadea.vehicle.TtpInfo
 import top.ghhccghk.yadea.vehicle.VehicleCloudTheme
 import top.ghhccghk.yadea.vehicle.VehicleCloudStatus
@@ -21,6 +33,28 @@ import top.ghhccghk.yadea.vehicle.VehicleControlCommand
 import top.ghhccghk.yadea.vehicle.VehicleControlController
 import top.ghhccghk.yadea.vehicle.VehicleInfoFormatter
 import top.ghhccghk.yadea.vehicle.VehicleProfile
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.extended.Lock
+import top.yukonga.miuix.kmp.icon.extended.Unlock
+
+private val VehicleActionIconSize = 48.dp
+private val VehicleActionRowMaxWidth = 420.dp
+
+private val VehiclePowerIcon = ImageVector.Builder(
+    name = "VehiclePower",
+    defaultWidth = 24.dp,
+    defaultHeight = 24.dp,
+    viewportWidth = 24f,
+    viewportHeight = 24f,
+).path(stroke = SolidColor(Color.Black), strokeLineWidth = 2f, strokeLineCap = StrokeCap.Round) {
+    moveTo(12f, 3f)
+    lineTo(12f, 12f)
+    moveTo(7f, 6f)
+    curveTo(5.1f, 7.5f, 4f, 9.5f, 4f, 12f)
+    curveTo(4f, 16.4f, 7.6f, 20f, 12f, 20f)
+    curveTo(16.4f, 20f, 20f, 16.4f, 20f, 12f)
+    curveTo(20f, 9.5f, 18.9f, 7.5f, 17f, 6f)
+}.build()
 
 @Composable
 internal fun VehicleDashboardScreen(
@@ -55,9 +89,18 @@ internal fun VehicleDashboardScreen(
     val dimensions = AppDesign.dimensions
     val ready = controlState.busyCommand == null
     var pendingDanger by remember { mutableStateOf<VehicleControlCommand?>(null) }
+    var showMechanicalKeyNotice by remember { mutableStateOf(false) }
+    val powerCommand = if (powerOn == true) VehicleControlCommand.POWER_OFF else VehicleControlCommand.POWER_ON
 
     fun enabled(command: VehicleControlCommand) = ready && controlController.canSend(command)
     fun send(command: VehicleControlCommand) = controlController.send(command)
+    fun requestPowerOrLock(command: VehicleControlCommand) {
+        if (keyOn == true) {
+            showMechanicalKeyNotice = true
+        } else if (enabled(command)) {
+            send(command)
+        }
+    }
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -80,6 +123,44 @@ internal fun VehicleDashboardScreen(
                 rangeLabel = rangeLabel,
                 batteryLabel = batteryLabel,
             )
+        }
+        item {
+            AppSection(title = "车控操作") {
+                Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    Row(
+                        modifier = Modifier
+                            .widthIn(max = VehicleActionRowMaxWidth)
+                            .fillMaxWidth()
+                            .padding(vertical = dimensions.itemVerticalPadding),
+                        horizontalArrangement = Arrangement.spacedBy(dimensions.controlSpacing),
+                    ) {
+                        VehicleDashboardAction(
+                            icon = VehiclePowerIcon,
+                            label = if (keyOn == true) "开关机" else powerCommand.label,
+                        enabled = ready && (keyOn == true || controlController.canSend(powerCommand)),
+                            onClick = { requestPowerOrLock(powerCommand) },
+                            modifier = Modifier.weight(1f),
+                        )
+                        VehicleDashboardAction(
+                            icon = MiuixIcons.Unlock,
+                            label = VehicleControlCommand.UNLOCK.label,
+                            enabled = enabled(VehicleControlCommand.UNLOCK),
+                            onClick = { send(VehicleControlCommand.UNLOCK) },
+                            modifier = Modifier.weight(1f),
+                        )
+                        VehicleDashboardAction(
+                            icon = MiuixIcons.Lock,
+                            label = VehicleControlCommand.LOCK.label,
+                        enabled = ready && (keyOn == true || controlController.canSend(VehicleControlCommand.LOCK)),
+                            onClick = { requestPowerOrLock(VehicleControlCommand.LOCK) },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+                controlState.busyCommand?.let { command ->
+                    AppListRow("正在发送", value = "${command.label} · ${controlState.busyChannel?.label.orEmpty()}")
+                }
+            }
         }
         item {
             AppSection(title = "车辆状态") {
@@ -158,42 +239,16 @@ internal fun VehicleDashboardScreen(
         item {
             AppSection(title = "常用操作") {
                 Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = dimensions.itemHorizontalPadding),
-                    horizontalArrangement = Arrangement.spacedBy(dimensions.controlSpacing),
-                ) {
-                    AppButton(onClick = { send(VehicleControlCommand.UNLOCK) }, enabled = enabled(VehicleControlCommand.UNLOCK), modifier = Modifier.weight(1f)) { AppText("开锁") }
-                    AppButton(onClick = { send(VehicleControlCommand.LOCK) }, enabled = enabled(VehicleControlCommand.LOCK), modifier = Modifier.weight(1f)) { AppText("锁车") }
-                }
-                Row(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = dimensions.itemHorizontalPadding, vertical = dimensions.compactSpacing),
                     horizontalArrangement = Arrangement.spacedBy(dimensions.controlSpacing),
                 ) {
                     AppOutlinedButton(onClick = { send(VehicleControlCommand.FIND) }, enabled = enabled(VehicleControlCommand.FIND), modifier = Modifier.weight(1f)) { AppText("寻车") }
                     AppOutlinedButton(onClick = { send(VehicleControlCommand.DETECT) }, enabled = enabled(VehicleControlCommand.DETECT), modifier = Modifier.weight(1f)) { AppText("车辆检测") }
                 }
-                controlState.busyCommand?.let { command ->
-                    AppListRow("正在发送", value = "${command.label} · ${controlState.busyChannel?.label.orEmpty()}")
-                }
             }
         }
         item {
-            AppSection(title = "车辆电源与其他操作") {
-                AppSwitchPreference(
-                    checked = powerOn == true,
-                    onCheckedChange = { checked ->
-                        send(if (checked) VehicleControlCommand.POWER_ON else VehicleControlCommand.POWER_OFF)
-                    },
-                    title = "车辆电源",
-                    summary = when {
-                        keyOn == true -> "机械钥匙已开机，当前禁止远程开关机"
-                        powerOn == true -> "车辆已开机，关闭将发送关机指令"
-                        powerOn == false -> "车辆已关机，打开将发送开机指令"
-                        else -> "电源状态未知，打开将发送开机指令"
-                    },
-                    enabled = keyOn != true && ready && enabled(
-                        if (powerOn == true) VehicleControlCommand.POWER_OFF else VehicleControlCommand.POWER_ON,
-                    ),
-                )
+            AppSection(title = "其他操作") {
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = dimensions.itemHorizontalPadding, vertical = dimensions.compactSpacing),
                     horizontalArrangement = Arrangement.spacedBy(dimensions.controlSpacing),
@@ -225,6 +280,11 @@ internal fun VehicleDashboardScreen(
         }
     }
 
+    VehicleMechanicalKeyNotice(
+        show = showMechanicalKeyNotice,
+        onDismiss = { showMechanicalKeyNotice = false },
+    )
+
     AppAlertDialog(
         show = pendingDanger != null,
         title = "确认清零 ODO",
@@ -237,6 +297,36 @@ internal fun VehicleDashboardScreen(
             command?.let(::send)
         },
     )
+}
+
+@Composable
+private fun VehicleDashboardAction(
+    icon: ImageVector,
+    label: String,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val color = if (enabled) AppDesign.colors.onSurface else AppDesign.colors.onSurfaceVariant
+    Column(
+        modifier = modifier,
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        AppIconButton(
+            icon = icon,
+            contentDescription = label,
+            onClick = onClick,
+            enabled = enabled,
+            modifier = Modifier.size(VehicleActionIconSize),
+            tint = if (enabled) AppDesign.colors.primary else color.copy(alpha = 0.55f),
+        )
+        AppText(
+            text = label,
+            modifier = Modifier.clearAndSetSemantics {},
+            color = color,
+            style = AppDesign.typography.summary,
+        )
+    }
 }
 
 private fun formatOneDecimal(value: Float): String {

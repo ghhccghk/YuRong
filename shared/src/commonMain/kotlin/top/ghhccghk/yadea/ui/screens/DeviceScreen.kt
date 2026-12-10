@@ -4,7 +4,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -44,7 +43,7 @@ internal enum class VehicleSection(val label: String) {
 /**
  * 车辆页宿主：车辆信息、设置、OTA 与账号。
  *
- * 每个子页各自拥有 LazyColumn；分段控件只切换内容，不嵌套滚动容器。
+ * 每个子页各自管理滚动，车辆详情由首页入口打开。
  */
 @Composable
 internal fun VehicleHubScreen(
@@ -79,25 +78,12 @@ internal fun VehicleHubScreen(
     vehicleControlController: VehicleControlController,
     instrumentThemeController: InstrumentThemeController,
     contentPadding: PaddingValues,
-    showSectionNavigation: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
-    val dimensions = AppDesign.dimensions
-    val primarySections = listOf(VehicleSection.Info, VehicleSection.Details)
     LaunchedEffect(status) {
         otaController.updateCurrentVersion(VehicleInfoFormatter.softwareVersion(status))
     }
     Column(modifier = modifier.fillMaxSize().padding(contentPadding)) {
-        if (showSectionNavigation) AppSegmentedControl(
-            options = primarySections.map { it.label },
-            selectedIndex = primarySections.indexOf(section).coerceAtLeast(0),
-            onSelected = { onSectionChange(primarySections[it]) },
-            modifier = Modifier.fillMaxWidth().padding(
-                start = dimensions.pageHorizontalPadding,
-                top = dimensions.controlSpacing,
-                end = dimensions.pageHorizontalPadding,
-            ),
-        )
         Box(modifier = Modifier.weight(1f)) {
             val pagePadding = appPagePadding(PaddingValues())
             val cloudControlAvailable = profile?.vin?.isNotBlank() == true &&
