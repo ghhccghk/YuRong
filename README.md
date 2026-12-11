@@ -20,9 +20,9 @@
 
 功能入口主要位于：
 
-- “连接”：设备连接、投屏；
-- “车辆”：信息、控制、诊断、车库、设置、仪表、OTA、账号；
-- “设置”：界面风格、主题颜色、显示模式与连接偏好。
+- 「车辆」提供车辆主页、车控和扩展信息。
+- 「连接」提供设备连接和投屏。
+- 「更多」提供诊断、车库、车辆设置、仪表、OTA、账号、应用设置和关于。
 
 ## 工程结构
 
@@ -31,6 +31,7 @@ androidApp/     Android 应用入口、权限、前台服务与平台能力实�
 desktopApp/     Desktop/JVM 应用入口与桌面平台能力
 iosApp/         iOS / SwiftUI 宿主
 webApp/         JS 与 WasmJS 浏览器宿主
+navigationReceiverSimulator/  JVM 仪表投屏接收模拟器
 shared/         共享业务逻辑、车辆协议、Compose UI 与各平台实现
 docs/           UI 设计与车辆协议文档
 ```
@@ -115,24 +116,7 @@ WasmJS（推荐的现代浏览器目标）：
 
 ## 常用验证
 
-共享代码修改后，至少编译 JVM、JS 与 WasmJS 目标：
-
-```powershell
-$env:GRADLE_USER_HOME = "C:\Users\DozenOregano696\.gradle"
-.\gradlew.bat :shared:compileKotlinJvm :shared:compileKotlinJs :shared:compileKotlinWasmJs
-```
-
-涉及 Android 或 Desktop 时追加：
-
-```powershell
-.\gradlew.bat :androidApp:assembleDebug :desktopApp:build
-```
-
-涉及车辆或网络逻辑时，不要把会触发真实登录、车辆写入、OTA、音效上传或云端请求的测试当作普通单元测试执行。单元测试仅在明确需要且不会访问真实服务时运行：
-
-```powershell
-.\gradlew.bat :shared:jvmTest
-```
+共享代码的编译目标、测试执行条件和文档验证见 [AI 协作规范](AGENTS.md#验证与提交)。
 
 ## 平台能力边界
 
@@ -147,9 +131,11 @@ $env:GRADLE_USER_HOME = "C:\Users\DozenOregano696\.gradle"
 
 ## 设计与协议文档
 
-- [UI 重设计分析](./docs/ui/README.md)
-- [车辆功能与协议文档](./docs/vehicle/README.md)
-- [AI 协作规范](./AGENTS.md)
+- [共享 UI 开发指南](docs/ui/README.md)
+- [车辆功能开发指南](docs/vehicle/README.md)
+- [BLE 与平台传输](docs/vehicle/ble-platform-capabilities.md)
+- [功能矩阵](docs/agent/FEATURE_MATRIX.md)
+- [AI 协作规范](AGENTS.md)
 
 车辆协议文档记录帧格式、校验算法、字段映射、连接流程和逆向证据状态。修改车辆相关代码前应先阅读对应文档，并保持命令映射、参数范围与证据一致。
 

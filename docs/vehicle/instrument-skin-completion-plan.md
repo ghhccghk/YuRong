@@ -7,7 +7,7 @@
 - `instrument-wallpaper-skin-analysis.md` 记录 `toupinNew.apk` 的本地图片生成及 TCP 8880 上传链路；仓库已有对应的生成器、参考包、校验和传输会话。
 - `InstrumentThemeScreen` 只有选图和“生成并设置”，没有实际资源帧预览；上传失败后需要重复生成，选图回调与任务取消的状态也没有完整隔离。
 - 原厂资料 `YadeaHook/temp_smali/.../WallpaperSkinActivity.smali` 的 `queryHasData`、`WallpaperSkinListFragment.smali` 的 `v` 使用 `theme/queryAppPage`；列表点击通过 `RouterCenter.h1` 进入详情。这属于另一条云端资源链路，不能把目录图片 URL 直接当成当前本地皮肤包上传。
-- `AUTONOMOUS_REPAIR_MATRIX.md` 的 `special:meter_wallpaper_skin` 仍是 PARTIAL。不能通过本地生成预览将其标记完成。
+- [车辆设置矩阵](../agent/vehicle-settings/VEHICLE_SETTINGS_MATRIX.md) 的 `special:meter_wallpaper_skin` 仍为 PARTIAL。原厂目录下载和校验已有入口，应用与恢复默认仍待核实。
 
 ## 本轮实施
 

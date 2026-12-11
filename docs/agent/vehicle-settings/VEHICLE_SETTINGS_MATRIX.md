@@ -1,201 +1,151 @@
-# 车辆设置完整矩阵
+# 车辆设置矩阵
 
-本文件按 `confId` 列出原始 Activity/Registry 入口、KMP 项目和条目 ID。`条目 ID` 是 KMP 为同一 confId 拆分出的稳定 ID；未拆分时使用 `cloud:<confId>`。`Smali 来源` 只记录本轮实际检索到的入口或命令来源，未找到完整调用链的标为 `UNKNOWN`。
+以 2026-11-12 的 A01–A61 静态与 Fake 审计为明细基线，仪表壁纸/皮肤行已含其后的目录与下载校验。当前行为以源码为准。来源与验证记录见 [证据索引](VEHICLE_SETTINGS_EVIDENCE.md) 和 [修复记录](VEHICLE_SETTINGS_REPAIR_LOG.md)。
 
-## A. 入口与实现状态
+## 证据与状态约定
 
-| confId | 设置名称 | 条目 ID | Smali 来源 | KMP 来源 | 当前状态 | 验证状态 |
-| ---: | --- | --- | --- | --- | --- | --- |
-| 1 | 一键开机/开机距离 | cloud:1:enable, cloud:1:distance | `OneKeyOpenActivity/OneKeyDistanceActivity.getSettingConfigId()`；`ModeGearView` | 0x0D/0x0E、0x37；TTP `bleKeyStatus/bleKeyDistanceLevel` | PARTIAL | 测试源码已编译，未执行 |
-| 2 | 边撑感应 | cloud:2 | `TempleInductionActivity.getSettingConfigId()`；`CarSettingsPowerRegistry` | `VehicleSettingCommands.forConfigId("2")`；TTP `sideBraceStatus` | COMPLETE | 静态 |
-| 3 | 携出助力 | cloud:3 | `SeatCushionSensorActivity.getSettingConfigId()` | `VehicleSettingCommands.forConfigId("3")` | PARTIAL | 静态 |
-| 4 | 档位设置/最高车速 | cloud:4 | `TopSpeedActivity.getSettingConfigId()` | `VehicleSettingCommands` 0x36；`TtpInfo.maximumSpeedCurrent` | PARTIAL | 静态 |
-| 5 | 车辆音效主题 | cloud:5 | `OldVehicleSoundEffectsActivity` 相关 Registry | `VehicleSettingCommands` 0x2E | PARTIAL | 静态 |
-| 7 | 自动落锁 | cloud:7, cloud:7:time | `AutoShutDownActivity.getSettingConfigId()` | 0x53/0x54/0x55；TTP 无完整时间回读 | PARTIAL | 静态 |
-| 8 | 一键报失 | cloud:8 | `VehicleControl`/诊断入口；KMP 备注短信验证 | `CarSettingsGateway.kindOf("8")` | PARTIAL | 静态 |
-| 9 | 信息提醒/报警开关 | cloud:9 | `LowPowerActivity.getSettingConfigId()`；`VehicleSettingViewModel.P4` `alarmOn` | `TOGGLE_FIELDS["9"]`；TTP 无字段 | PARTIAL | 静态 |
-| 10 | 电子围栏 | cloud:10, cloud:10:distance | Registry/云端动态项 | `distanceOn` + `distance`；IOT | PARTIAL | 静态 |
-| 11 | 自动开关机 | cloud:11, cloud:11:distance | `AutoOnOffActivity.getSettingConfigId()` | 0x5C/0x5D/0x5E | PARTIAL | 静态 |
-| 13 | 报警音 | cloud:13 | `VehicleAlarmActivity.getSettingConfigId()` | `alarmSoundEnable`；0x62/0x63 | PARTIAL | 静态 |
-| 14 | 车辆报警灵敏度 | cloud:14 | `VehicleAlarmSensitivityActivity.getSettingConfigId()` | 0x5F；TTP `alarmWarningMode` | PARTIAL | 静态 |
-| 15 | 离车定时关机 | cloud:15, cloud:15:time | `ScheduledShutDownActivity.getSettingConfigId()` | 0x7D；TTP `vehiclePowerDownStatus/TimeStatus` | PARTIAL | 静态 |
-| 16 | 倾倒报警 | cloud:16 | `DumpNoticeActivity.getSettingConfigId()` | `dumpAlarm` | PARTIAL | 静态 |
-| 17 | 能量回收开关 | cloud:17 | `EnergyRecoveryActivity` | 0x13/0x14；TTP `brakeModePowerRecoverFunctionStatus` | COMPLETE | 静态 |
-| 18 | 能量回收档位 | cloud:18 | `EnergyRecoveryActivity` | 0x3C；TTP `brakeModePowerRecoverGearStatus` | PARTIAL | 静态 |
-| 19 | 自动大灯 | cloud:19 | `AutomaticLightActivity.getSettingConfigId()` | 0x25/0x26；TTP `automaticHeadlightFunctionStatus` | COMPLETE | 静态 |
-| 20 | 车辆音量 | cloud:20 | `VehicleVolumeActivity.getSettingConfigId()` | 0x46；TTP `alarmWarningVolumeLevel` | PARTIAL | 静态 |
-| 21 | 背光/延时背光入口 | cloud:21 | `BackLightActivity.getSettingConfigId()` | KMP 无标题、kind、写入映射 | MISSING | 静态 |
-| 24 | 紧急联系人 | cloud:24 | `EmergencyContactActivity.getSettingConfigId()` | `emergencyContact` + 联系人网关 | PARTIAL | 静态 |
-| 25 | 密码解锁 | cloud:25 | `PassWordUnlockActivity.getSettingConfigId()` | 0x80/0x81；TTP `passwordUnlockStatus/SettingResult` | PARTIAL | 测试源码已编译，未执行 |
-| 26 | 转向灯自动回位 | cloud:26 | `TurnSignalActivity.getSettingConfigId()` | `VehicleSettingCommands` 动态位域；TTP `turnSignalReturnsAutomaticallyStatus` | PARTIAL | 静态 |
-| 27 | 设防模式 | cloud:27 | `ArmedModeActivity.getSettingConfigId()` | 0x8D/0x8E；TTP `offModeStatus` | PARTIAL | 静态 |
-| 31 | 速度单位 | cloud:31 | `SpeedUnitActivity` / `DistanceUnitActivity` | 0x89/0x8A；TTP `metricSystemStatus` | PARTIAL | 静态 |
-| 32 | 倾倒提醒 | cloud:32 | `DumpWarningActivity.getSettingConfigId()` | 0xA0/0xA1；TTP `tiltWarningStatus` | COMPLETE | 静态 |
-| 33 | 模拟声浪 | cloud:33 | `SimulatedSoundActivity.getSettingConfigId()` | 0x95/0x96；TTP `simulatedSoundWaveStatus` | COMPLETE | 静态 |
-| 36 | 刹车断电 | cloud:36 | `BrakePowerOffActivity.getSettingConfigId()` | 动态位域；TTP `brakePowerDownFunctionStatus` | PARTIAL | 静态 |
-| 37 | TCS 车身稳定 | cloud:37 | `BodyStabilityActivity.getSettingConfigId()` | 0x9D；TTP `tcsWorkMode` | PARTIAL | 静态 |
-| 38 | ABS 防抱死 | cloud:38 | `AntiLockActivity.getSettingConfigId()` | 0x99/0x9A；TTP `absFunctionStatus` | COMPLETE | 静态 |
-| 39 | 边撑自动关机 | cloud:39, cloud:39:time | `BraceAutoShutDownActivity.getSettingConfigId()` | 0x53/0x54/0x55；TTP `sideBraceStatus` | PARTIAL | 静态 |
-| 40 | 彩蛋音效 | cloud:40 | `EggSoundActivity.getSettingConfigId()` | `colorEggSoundEffect` | PARTIAL | 静态 |
-| 41 | 自定义音效入口 | cloud:41 | `CustomSoundEffectListActivity` / `CarSettingsNavigation` | `CustomSoundGateway` 二级面板 | PARTIAL | 静态 |
-| 42 | 显示剩余里程 | cloud:42 | `ShowInstrumentEnduranceActivity.getSettingConfigId()` | `DISPLAY_REMAINING_MILEAGE_*`；TTP `remainingMileageDebugStatus` | COMPLETE | 静态 |
-| 43 | 倒车模式 | cloud:43 | `ReversingFunctionActivity.getSettingConfigId()` | `VehicleSettingCommands` 0x?；TTP `reversingState` | BROKEN | 静态 |
-| 44 | 婴儿车/辅助推行模式 | cloud:44 | `HelpPromoteActivity.getSettingConfigId()` | `VehicleSettingCommands` 0x?；TTP `helpCarState` | BROKEN | 静态 |
-| 45 | 定速巡航 | cloud:45 | `ConstantSpeedModeActivity.getSettingConfigId()` | 0xAA/0xAB；TTP `cruiseControl` | COMPLETE | 静态 |
-| 46 | 陡坡缓降 | cloud:46 | Registry/`RampStops`/动态项 | 动态位域；TTP `steepSlopeState` | PARTIAL | 静态 |
-| 47 | 充电功率 | cloud:47, cloud:47:enable | `ChargingPowerActivity.getSettingConfigId()` | `chargeWattSwitch` + 0xC9/0xCA；TTP charging power | PARTIAL | 静态 |
-| 48 | 充电上限 | cloud:48 | `ChargeCapActivity.getSettingConfigId()` | 0xCB；TTP `batteryChargingLimitValue` | PARTIAL | 静态 |
-| 49 | 坡道驻停 | cloud:49 | `RampStopsActivity.getSettingConfigId()` | 动态位域；TTP `rampSlopeState` | PARTIAL | 静态 |
-| 50 | 仪表风格切换 | cloud:50 | `GaugeStyleHandOffActivity` | 0x3F | PARTIAL | 静态 |
-| 51 | 仪表时间同步 | cloud:51 | `BleMeterTimeSyncActivity.getSettingConfigId()` | 0xC1；TTP `syncTimeResultStatus` | PARTIAL | 静态 |
-| 52 | 感应解锁/手动距离 | cloud:52, cloud:52:distance | Registry/动态项 | `bleUnlockOn`、`bleDistance` | PARTIAL | 静态 |
-| 53 | 边撑开机 | cloud:53 | `BracketPoweredActivity.getSettingConfigId()` | 0xC7；TTP `templeSettingStatus` | PARTIAL | 静态 |
-| 54 | 电压平台 | cloud:54 | `VoltagePlatformActivity.getSettingConfigId()` | 0xC6；TTP `voltageSettingStatus` | PARTIAL | 静态 |
-| 55 | FREE 自由模式 | cloud:55 | `VehicleCustomizeActivity.getSettingConfigId()` | 0xC8 多参数；TTP customize* | PARTIAL | 静态 |
-| 58 | 最高车速 | cloud:58 | `MaxSpeedSettingActivity.getSettingConfigId()` | 0x36 | PARTIAL | 静态 |
-| 59 | 报警锁/定时关机 | cloud:59, cloud:59:time | `ScheduledShutDown2Activity.getSettingConfigId()` | 0x7B/0x7C/0x7D；TTP powerDown | PARTIAL | 静态 |
-| 60 | 电池设置 | cloud:60, cloud:60:enable, cloud:60:level | `CapacitySettingActivity` | 0xD4/0xCD；TTP capacity* | PARTIAL | 静态 |
-| 61 | 安全限速 | cloud:61 | `MaxSpeedLimitActivity.getSettingConfigId()` | 0x36；0 不限速、非零最低 15 | PARTIAL | 静态 |
-| 62 | 座椅加热 | cloud:62, cloud:62:level | `HeatedSeatsActivity` | `seatHeating`、`seatHeatingLevel`；TTP seatHeat* | PARTIAL | 静态 |
-| 63 | 超级狂暴/T Power | cloud:63 | `TPowerActivity.getSettingConfigId()` | 0xCF；TTP `tPowerStatus` | PARTIAL | 静态 |
-| 64 | 辅助推行 | cloud:64, cloud:64:adaptive, cloud:64:level | `HelpPromotePlusActivity.getSettingConfigId()` | 0xD0/0xD1；TTP helpCar/customDrive | PARTIAL | 静态 |
-| 66 | 自动校准/蓝牙钥匙 | cloud:66 | `CarSettingsPowerRegistry`/钥匙流程 | BLUETOOTH_KEY_IDS，只读 | PARTIAL | 静态 |
-| 68 | 急刹爆闪 | cloud:68 | `SuddenBrakingActivity.getSettingConfigId()` | 0x? 动态位域；TTP `quickBrakeLightStatus` | PARTIAL | 静态 |
-| 69 | 雷达 | cloud:69, cloud:69:fcw, cloud:69:rcw, cloud:69:bsd | `RadarActivity` | 0x13A/0x12D/0x12E；TTP radar* | PARTIAL | 静态 |
-| 71 | 仪表设置 | cloud:71 | `GaugeSettingsActivity.getSettingConfigId()` | 连接页入口，无设置值写入 | COMPLETE | 静态 |
-| 72 | 长续航模式 | cloud:72 | `EnduranceModeActivity.getSettingConfigId()` | 0xDD；TTP `longEnduranceStatus` | PARTIAL | 静态 |
-| 73 | 氛围灯开关/模式颜色 | cloud:73, cloud:73:config | `FeelLightSettingActivity.getSettingConfigId()`；`FeelLightSettingActivity$c` | 0xC3；0xF7；TTP `ambientStatus` | PARTIAL | 0xF7 测试源码已编译，配置回读 UNKNOWN |
-| 75 | 定位器防盗 | cloud:75 | `IotTamperProofActivity.getSettingConfigId()` | `tamperProofIotEnable`、`IOT_REMOVE_ALARM` | PARTIAL | 静态 |
-| 76 | 定位开关 | cloud:76 | `LocationSwitchActivity` | `positioningFunc`；IOT | PARTIAL | 静态 |
-| 77 | 休眠模式 | cloud:77 | `HibernateModeActivity.getSettingConfigId()` | 0x133；TTP `sleepModeSwitch` | PARTIAL | 静态 |
-| 79 | 座垫感应上电 | cloud:79 | `SeatPowerUpActivity.getSettingConfigId()` | 0xFB1；TTP `seatPowerStatus` | PARTIAL | 静态 |
-| 80 | OTD 开关 | cloud:80 | `OTDActivity.getSettingConfigId()` | 0x132；TTP `otdSwitch` | PARTIAL | 静态 |
-| 81 | 大灯延时 | cloud:81, cloud:81:time | `DelayLightActivity.getSettingConfigId()` | 0x83/0x84/0x85；TTP withGoHome* | PARTIAL | 静态 |
-| 82 | 电话告警 | cloud:82 | Registry/动态项 | `lowBatTelWarning` | PARTIAL | 静态 |
-| 84 | 安全辅助小蓝灯 | cloud:84 | `AssistDriveLightActivity.getSettingConfigId()` | `BLE_CONFIG_ASSIST_DRIVE_LIGHT`；TTP `blueLightSwitch` | PARTIAL | 静态 |
-| 85 | SOS 联系人 | cloud:85 | `SosContactActivity.getSettingConfigId()` | 复用紧急联系人编辑器 | PARTIAL | 静态 |
-| 86 | 仪表亮度调节 | cloud:86, cloud:86:value | `BrightnessAdjustmentActivity.getSettingConfigId()` | 0x134/0x135；TTP brightness* | PARTIAL | 静态 |
-| 88 | 自定义音效入口 | cloud:88 | `CustomSoundEffectListActivity` / `CarSettingsNavigation` | `CustomSoundGateway` 二级面板 | PARTIAL | 静态 |
-| 89 | 辅助推行 2 | cloud:89, cloud:89:adaptive, cloud:89:level | `HelpPromotePlus2Activity.getSettingConfigId()` | 0xD0/0xD1；TTP helpCar/customDrive | PARTIAL | 静态 |
-| 90 | 赛道模式 | cloud:90 | `TrackModeActivity.getSettingConfigId()` | 0x13F；TTP `trackModeStatus` | PARTIAL | 静态 |
-| 91 | SOS 紧急呼叫 | cloud:91 | `SosContactActivity` 附属配置 | `sosEmergencyCall` | PARTIAL | 静态 |
-| 92 | 自定义骑行 | cloud:92 | `VehicleCustomizeActivity2` | 0xC8 多参数；TTP customize* | PARTIAL | 静态 |
-| 93 | 静音模式 | cloud:93 | `QuietModeActivity.getSettingConfigId()` | 0x141 双字段；TTP 超速提示状态需核验 | PARTIAL | 静态 |
-| 94 | 档位记忆 | cloud:94 | `GearMemoryActivity.getSettingConfigId()` | 0x? 动态位域；TTP `gearMemorySettingFeedback` | PARTIAL | 静态 |
-| 95 | 微信互联 | cloud:95 | `CarSettingsFooterRegistry` | KMP 当前隐藏；`wxhlBind` | PARTIAL | 静态 |
-| 1005 | 自定义按键 | cloud:1005, cloud:1005:short, cloud:1005:long | `CustomizeKeyActivity` / `CarSettingsRideControlRegistry` | 0x131/0x130；TTP smartKeys/customFunction | PARTIAL | 静态 |
+Smali 根：`F:/android app code/YadeaHook/temp_smali`。KMP 根：`shared/src/commonMain/kotlin/top/ghhccghk/yadea/`。下表由逐方法索引和A01–A61调用链复核维护，索引存在不代表链路完成。COMPLETE只指已列明的静态及Fake必要链路，不包含运行/实车验证；PARTIAL还包含平台覆盖、入口差异、证据冲突或缺车辆结果，具体按行解释。单项统计取最后一列首个状态，子流程BLOCKED不重复计数。
 
-## B. 值、权限、写入和回读
+扫描了全部 getSettingConfigId 定义、设置基类继承者、七类动态 Registry、Navigation，以及当前 Mapper/Controller/命令映射。83 个数字 confId（含 X1 001/002/003），另有5个无 confId 的目录入口。A52重新枚举 Smali 中直接返回字符串的 `getSettingConfigId()`：72 个实现、70 个唯一 ID，均能在本矩阵找到；另单独发现3个 `getSettingConfigIdList()` 入口，其中雷达/低电量读取当前 BikeConfig ID，SOS 明确返回24/91。该枚举是页面入口交叉核对，不等于运行时车型全量或功能闭环证明。动态父子项单列，不把空 ID 基类计作设置。
 
-统一约定：云端布尔值按 `1/true=开`、`0/false=关`；KMP `CloudCarSettings.intValue()` 会把可解析数字转为整数。没有明确 Smali/抓包范围的值标为 `UNKNOWN`，不得据此写入。
+KMP读取为CarSettings.kt.applyVehicleStatus/configuredValue及独立Controller；写入索引为VehicleSettingCommands.forItem/forConfigId、CloudCarSettingUpdateBuilder和独立Gateway。普通设置受bikeConfigVos/isAuth/izLab/isUserLabFun门控；无固定ID页面另列，未创造本地目录。共93个审计实体：83数字ID、5动态入口、5无固定ID页面；外设SmartBoot和重复组合页不重复计数。
 
-| confId | 云端字段 | 参数类型/范围 | 显示值 → 提交值 | 权限 | 写入方式 | 回读字段 | 备注 |
-| ---: | --- | --- | --- | --- | --- | --- | --- |
-| 1 | 云端 confId 1 | Toggle；Slider 0..7 档 | 0x0D/0x0E；0x37 参数 0..7 | `isAuth` | BLE | `bleKeyStatus/bleKeyDistanceLevel` | 不属于数字车钥匙 |
-| 2 | 无已确认值 | Bool | Toggle → 0x0F/0x10 | isAuth | BLE | `sideBraceStatus` | 0/1 位域 |
-| 3 | 无已确认值 | Bool | Toggle → 0x11/0x12 | isAuth | BLE | UNKNOWN | 云端无回读字段 |
-| 4/58 | `bikeSpeedMax`、`bikeModelTopSpeedMax` | 15..120 | Slider int → 0x36 | isAuth | BLE | `maximumSpeedCurrent` | 范围仍需抓包确认 |
-| 5 | 无已确认值 | Choice 0..1 | index → 0x2E | isAuth | BLE | UNKNOWN | encoder 允许 0..2，需复核 |
-| 7/39 | `bleLeavePowerOffEnable`、`shutDownTime` | Bool；Choice 0..3 | Toggle 0x53/0x54；time index → 0x55 | isAuth | BLE | 部分 TTP | 39 依赖边撑感应 |
-| 8 | 无 | 入口/短信验证 | 不直接写 | isAuth | 诊断流程 | UNKNOWN | KMP 只读 |
-| 9 | `alarmOn` | Bool | 0/1 → cloud field | isAuth | IoT | UNKNOWN | P4 有字段 |
-| 10 | `distanceOn`, `distance` | Bool；50..1000 m | distance int → cloud field | isAuth | IoT | UNKNOWN | 拆分项 cloud:10:distance |
-| 11 | `bleApproachPowerOnDistance` | Bool；Choice 0..2 | index → 0x5E；Toggle 0x5C/0x5D | isAuth | BLE | UNKNOWN | 距离映射需核验 |
-| 13 | `alarmSoundEnable` | Bool | 0/1 → cloud field / 0x62/0x63 | isAuth | BLE/IOT | UNKNOWN | P4 有字段 |
-| 14 | `alarmPower` | 0..7 | Slider int → 0x5F | isAuth | BLE | `alarmWarningMode` | 范围来自 KMP，需抓包 |
-| 15/59 | `vehiclePowerDownStatus`, `shutDownTime` | Bool；0..20 | 0x7D；Choice index | isAuth | BLE | `vehiclePowerDownStatus/TimeStatus` | 0..20 的单位需核验 |
-| 16 | `dumpAlarm` | Bool | 0/1 → cloud field | isAuth | IoT | UNKNOWN | P4 有字段 |
-| 17 | `resistanceOn` | Bool | 0x13/0x14 | isAuth | BLE | `brakeModePowerRecoverFunctionStatus` | 0x13/14 位域 |
-| 18 | 无云端值 | 1..3 | Slider int → 0x3C | isAuth | BLE | `brakeModePowerRecoverGearStatus` | 初值 KMP 固定 1，需确认默认 |
-| 19 | 无云端值 | Bool | 0x25/0x26 | isAuth | BLE | `automaticHeadlightFunctionStatus` | |
-| 20 | 无云端值 | 0..7 | Slider int → 0x46 | isAuth | BLE | `alarmWarningVolumeLevel` | |
-| 21 | 无 | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | 原 BackLightActivity 缺失 |
-| 24 | `emergencyContact` | Bool | 0/1 → cloud field | isAuth | IoT | 联系人查询 | 联系人编辑器为独立网关 |
-| 25 | `passwordUnlockEnable` + TTP | Bool | 0x80/0x81 | `isAuth` | BLE/IoT | `passwordUnlockStatus/SettingResult` | 密码设置流程仍 PARTIAL |
-| 26 | 无云端值 | Bool | 动态位域 | isAuth | BLE | `turnSignalReturnsAutomaticallyStatus` | |
-| 27 | 无云端值 | Choice 0..1 | 0x8D/0x8E | isAuth | BLE | `offModeStatus` | |
-| 31 | 无云端值 | Choice 0..1 | 0x89/0x8A | isAuth | BLE | `metricSystemStatus` | |
-| 32 | 无云端值 | Bool | 0xA0/0xA1 | isAuth | BLE | `tiltWarningStatus` | |
-| 33 | 无云端值 | Bool | 0x95/0x96 | isAuth | BLE | `simulatedSoundWaveStatus` | |
-| 36 | 无云端值 | Bool | 动态位域 | isAuth | BLE | `brakePowerDownFunctionStatus` | |
-| 37 | 无云端值 | TCS 0..7/Bool | on=0、off=1..7 → 0x9D | isAuth | BLE | `tcsWorkMode` | 0 表示开启，需保持 |
-| 38 | 无云端值 | Bool | 0x99/0x9A | isAuth | BLE | `absFunctionStatus` | |
-| 40 | `colorEggSoundEffect` | Bool | 0/1 → cloud field | isAuth | IoT | UNKNOWN | |
-| 41/88 | `userDefinedSoundEffect` | 入口 | 不直接写入设置 | isAuth | 音效网关 | 音效资源状态 | 两个入口共用面板 |
-| 42 | 无云端值 | Bool | 0x? / 0x? | isAuth | BLE | `remainingMileageDebugStatus` | 命令 ID 需补证 |
-| 43 | 无云端值 | Bool | KMP 当前 Info，原 Toggle | isAuth | BLE | `reversingState` | 映射分支被提前 Info 覆盖 |
-| 44 | 无云端值 | Bool | KMP 当前 Info，原 Toggle | isAuth | BLE | `helpCarState` | 映射分支被提前 Info 覆盖 |
-| 45 | 无云端值 | Bool | 0xAA/0xAB | isAuth | BLE | `cruiseControl` | |
-| 46 | 无云端值 | Bool | 动态位域 | isAuth | BLE | `steepSlopeState` | |
-| 47 | `CHARGE_WATT_SWITCH`, `CHARGE_WATT_VAL` | Bool；200..1000 W，50 W 步进 | Integer 0/1、watt → `id/value` | isAuth | BLE / `low-freq/common-cmd/param-setting` | charging power status/value | 云端请求已确认；BLE Golden Frame 属 VS-012 |
-| 48 | `CHARGE_UL_VAL` | 70..100%，5% 步进 | Integer percent → `id/value` | isAuth | BLE / `low-freq/common-cmd/param-setting` | `batteryChargingLimitValue` | 云端请求已确认 |
-| 49 | 无云端值 | Bool | 动态位域 | isAuth | BLE | `rampSlopeState` | |
-| 50 | 无云端值 | Choice 0..2 | index → 0x3F | isAuth | BLE | UNKNOWN | |
-| 51 | 无云端值 | Bool | 0xC1 参数 0/1 | isAuth | BLE | `syncTimeResultStatus` | 参数方向需核验 |
-| 52 | `bleUnlockOn`, `bleDistance` | Bool；1..12 m | cloud field / distance int | isAuth | BLE/IOT | UNKNOWN | |
-| 53 | `bleApproachPowerOnEnable` | Bool | 0xC7 参数 0/1 | isAuth | BLE | `templeSettingStatus` | |
-| 54 | 无云端值 | Choice 48/60/70V | index+1 → 0xC6 | isAuth | BLE | `voltageSettingStatus-1` | |
-| 55/92 | customize* | 4 个字段，范围 UNKNOWN | 0xC8 打包 | isAuth | BLE | customizeThrottle/Energy/Tcs | 必须整组写入 |
-| 59 | `vehiclePowerDownStatus`, `shutDownTime` | Bool；0..20 | 0x7B/0x7C/0x7D | isAuth | BLE | powerDown | |
-| 60 | `BATT_BD_SETTING`, `BATT_V_A_CAP_MODEL` | Bool；13/15/22/25/32/38 Ah | Integer + single/capacity `valueJson` | isAuth | BLE / `low-freq/common-cmd/param-setting` | capacitySwitch/capacitySetting | 拆分项；云端请求已确认 |
-| 61 | `HIGHEST_SPEED_LIMIT`, `bikeSpeedMax` | 0 或 15..max | Integer + single `valueJson`；0=不限速 | isAuth | BLE / `low-freq/common-cmd/param-setting` | `maximumSpeedCurrent` | 约束固定 |
-| 62 | `SEAT_HEATING`, `SEAT_HEATING_LEVEL` | Bool；1..3 | Integer + single `valueJson` | isAuth | BLE / `low-freq/common-cmd/param-setting` | seatHeatSwitch/Level | 拆分项；云端请求已确认 |
-| 63 | 无云端值 | Bool | 0xCF 参数 0/1 | isAuth | BLE | `tPowerStatus` | |
-| 64/89 | customDrive* | Bool；1..3 | 0xD0/0xD1 | isAuth | BLE | helpCar/customDrive | adaptive 与 level 拆分 |
-| 66 | 无 | 蓝牙钥匙 | 只读 | BLUETOOTH_KEY | 原钥匙流程 | UNKNOWN | |
-| 68 | 无云端值 | Bool | 动态位域 | isAuth | BLE | `quickBrakeLightStatus` | |
-| 69 | radar* | Bool | 0x13A/0x12D/0x12E | isAuth | BLE | frontCollision/rcw/bsd | 三个稳定子 ID |
-| 71 | 无 | 入口 | 不直接写 | isAuth | 连接页 | UNKNOWN | |
-| 72 | 无云端值 | Bool | 0xDD 参数 0/1 | isAuth | BLE | `longEnduranceStatus` | |
-| 73 | 无云端配置值 | Toggle；Atmosphere | 0xC3；0xF7 多参数 | `isAuth` | BLE | `ambientStatus`；配置回读 UNKNOWN | `cloud:73:config` |
-| 75 | `tamperProofIotEnable` | Bool | IOT_REMOVE_ALARM | isAuth | IOT/BLE | UNKNOWN | |
-| 76 | `POSITIONING_FUNC` | Bool | Integer 0/1 + single `valueJson` | isAuth | `low-freq/common-cmd/param-setting` | UNKNOWN | 云端请求已确认；回读 UNKNOWN |
-| 77 | `sleepMode` | Bool | 0x133 参数 0/1 | isAuth | BLE | `sleepModeSwitch` | |
-| 79 | 无云端值 | Bool | 0xFB1 参数 0/1 | isAuth | BLE | `seatPowerStatus` | |
-| 80 | 无云端值 | Bool | 0x132 反值参数 | isAuth | BLE | `otdSwitch` | 0=开、1=关 |
-| 81 | 无云端值 | Bool；Choice 5/10/15/30 | 0x83/0x84/0x85 | isAuth | BLE | `withGoHomeStatus/TimeStatus` | |
-| 82 | `lowBatTelWarning` | Bool | cloud field | isAuth | IOT | UNKNOWN | |
-| 84 | 无云端值 | Bool | 0x? 反值参数 | isAuth | BLE | `blueLightSwitch` | |
-| 85 | 无 | 入口 | 联系人网关 | isAuth | IoT | 联系人查询 | 与 24 共用 |
-| 86 | `brightnessAdjustValue` | 0..100 | 0x134；开关 0x135 | isAuth | BLE | brightnessAdjustValue/Switch | 拆分项 |
-| 89 | customDrive* | 同 64 | 0xD0/0xD1 | isAuth | BLE | helpCar/customDrive | |
-| 90 | 无云端值 | Bool | 0x13F 参数 0/1 | isAuth | BLE | `trackModeStatus` | |
-| 91 | `sosEmergencyCall` | Bool | cloud field | isAuth | IOT | UNKNOWN | |
-| 92 | customize* | 同 55 | 0xC8 | isAuth | BLE | customize* | |
-| 93 | 无云端值 | Bool | 0x141 双字段 | isAuth | BLE | UNKNOWN | 新旧字段方向需核验 |
-| 94 | 无云端值 | Bool | 动态位域 | isAuth | BLE | `gearMemorySettingFeedback` | |
-| 95 | `wxhlBind` | Bool | KMP 隐藏 | isAuth | UNKNOWN | UNKNOWN | 当前禁止展示 |
-| 1005 | custom key | Choice 0..9，函数 ID 0/1/2/3/4/5/6/7/8/14 | 0x131/0x130 | isAuth | BLE | smartKeys/customFunction | 短按/长按拆分 |
+## 全集索引
 
-## C. 特殊条目和拆分 ID
+ID91更正（A60）：原页`SosContactActivity.onSwClick:1222–1430`先检查四项联系人，再读取checked并取反，两种方向均受门槛限制。A50“关闭不受限”的Controller行为与原页及现有UI不一致；现Controller两方向均要求同VIN完整联系人，拒绝时不调用Writer、不修改已有值。12项Fake及共享编译、Android/Desktop构建通过；未做运行或车辆验证。
 
-| 条目 ID | confId | 说明 | 写入 | 回读 | 状态 |
-| --- | --- | --- | --- | --- | --- |
-| cloud:7:time / cloud:39:time | 7/39 | 自动锁定时间 | 0x55 | UNKNOWN | PARTIAL |
-| cloud:10:distance | 10 | 电子围栏半径 | cloud `distance` | UNKNOWN | PARTIAL |
-| cloud:47:enable | 47 | 充电功率开关 | 0xC9 | charging power status | PARTIAL |
-| cloud:52:distance | 52 | 感应解锁距离 | cloud `bleDistance` | UNKNOWN | PARTIAL |
-| cloud:60:enable / cloud:60:level | 60 | 电池容量开关/档位 | 0xD4 / 0xCD | capacitySwitch/setting | PARTIAL |
-| cloud:62:level | 62 | 座椅加热档位 | 0xD3 | seatHeatLevel | PARTIAL |
-| cloud:15:time / cloud:59:time | 15/59 | 定时关机时间 | 0x7D | powerDownTime | PARTIAL |
-| cloud:81:time | 81 | 大灯延时时间 | 0x85 | withGoHomeTime | PARTIAL |
-| cloud:86:value | 86 | 仪表亮度值 | 0x134 | brightnessAdjustValue | PARTIAL |
-| cloud:64:adaptive / cloud:64:level | 64 | 自适应推行/速度 | 0xD0 / 0xD1 | customDriveSwitch/Level | PARTIAL |
-| cloud:89:adaptive / cloud:89:level | 89 | 自适应推行/速度 | 0xD0 / 0xD1 | customDriveSwitch/Level | PARTIAL |
-| cloud:69:fcw / :rcw / :bsd | 69 | 雷达分项 | 0x13A / 0x12D / 0x12E | 对应 radar 字段 | PARTIAL |
-| cloud:1005:short / :long | 1005 | 自定义按键 | 0x131 / 0x130 | smartKeys/customFunction | PARTIAL |
-| local:1005 | 1005 | 云端未下发时的固定入口 | 不写 | UNKNOWN | PARTIAL |
-| special:meter_wallpaper_skin | — | 壁纸皮肤入口 | 本地/子页面 | UNKNOWN | UNKNOWN |
-| special:meter_gauge_sync | — | 车辆信息同步入口 | 本地/子页面 | UNKNOWN | UNKNOWN |
-| special:footer_intelligence | — | 用户智能识别入口 | 本地/子页面 | UNKNOWN | UNKNOWN |
-| special:footer_lab | — | 实验室入口 | 本地/子页面 | UNKNOWN | UNKNOWN |
-| footer_device_detail | — | 设备详情入口 | 本地/子页面 | UNKNOWN | UNKNOWN |
-## 第五轮映射补充
+宿主补充（A58）：A42所述Android已实例化不等于UI已接通。MainDestinationContent→VehicleHubScreen漏传联系人/密码Controller，现显式转发同一实例，并移除内部参数默认null以防再次遗漏。ID24/85联系人管理、ID25密码管理、ID91联系人编辑的静态可达性已修复；非Android注入限制仍在。29项Fake及全部要求的离线构建通过，无App/车辆验证。
 
-| ID | 原 App 页面 | KMP 条目 | 命令 | 回读 | 状态 |
-| --- | --- | --- | --- | --- | --- |
-| 001 | X1DistanceUnitActivity | cloud:001 | METRIC_SYSTEM_SETTING 0x89 / BRITISH_SYSTEM_SETTING 0x8A | `metricSystemStatus` | COMPLETE（静态） |
-| 002 | BleNearlyAutoUnlockActivity | cloud:002:enable, cloud:002:level | 0x5C/0x5D；AUTO_TURN_ON_OFF 0x5E | `bleAutoTurnOnOffStatus/GearStatus` | COMPLETE（静态） |
-| 003 | X1EnergyRecoveryActivity | cloud:003:enable, cloud:003:level | 0x15/0x16；BRAKE_RECOVER_LEVEL 0x3D | `brakeModePowerRecoverFunctionStatus/GearStatus` | COMPLETE（静态） |
+ID51证据更正（A58）：下表早先“status 5失败重试”仅指VehicleService的比较分支，不是可信错误码映射。`l76.G:336`是两位解析，`11532–11539`写入syncTimeResultStatus只可能0/1/2或-1，与比较5冲突。缺少已确认的 C0 编码，实际同步保持 BLOCKED；不得据此分支实现未经证实的失败确认。
 
-注意：`001/002/003` 是字符串 ID，不是 `1/2/3` 的格式化等价值。
+| confId / 项目 | 原 App 页面及 getSettingConfigId 位置 | TTP 字段（当前 KMP 消费） | BLE 命令索引 | 云端字段/实际链路与缺口 | 优先级/状态/批次 |
+|---|---|---|---|---|---|
+| 001 X1 距离单位 | `X1DistanceUnitActivity.getSettingConfigId:182–190` | `metricSystemStatus`，TTP 0/1 | `METRIC_SYSTEM_SETTING`/0x89、`BRITISH_SYSTEM_SETTING`/0x8A | KMP `cloud:001` Choice 只由同 VIN TTP 回填；云端条目只提供目录/权限，不设 configuredValue；BLE Writer 经 `forItem` 路由 | P1 / PARTIAL（STATIC/Fake/build；无运行验证）/ A37 |
+| 002 X1 感应自动开关机 | `BleNearlyAutoUnlockActivity.getSettingConfigId:182–190` | `bleAutoTurnOnOffStatus`、`bleAutoTurnOnOffGearStatus`；开关负哨兵 UNKNOWN，原页正数中仅1为开、其他为关；档位0..2 ↔ UI 0/50/100% | `AUTO_TURN_ON_OFF_OPEN/CLOSE`、`AUTO_TURN_ON_OFF`；0x5C/0x5D/0x5E；档位只允许LIVE开关回读为开时提交 | KMP 稳定拆分 `cloud:002:enable/level`；TTP 分别回填，Controller/UI均要求同VIN有效LIVE开关已开启；目录不充当当前值 | P1 / PARTIAL（STATIC/Fake/build；无运行验证）/ A37 |
+| 003 X1 制动能量回收 | `X1EnergyRecoveryActivity.getSettingConfigId:182–190` | `brakeModePowerRecoverFunctionStatus`、`brakeModePowerRecoverGearStatus`；开关负哨兵 UNKNOWN；档位1..3 ↔ UI 0/50/100% | `BRAKE_RECOVER_OPEN/CLOSE`、`BRAKE_RECOVER_LEVEL`；0x15/0x16/0x3D；档位参数为UI刻度逆映射 | KMP 稳定拆分 `cloud:003:enable/level`；TTP 分别回填，Slider显示百分比且不将目录值当作当前值 | P1 / PARTIAL（STATIC/Fake/build；无运行验证）/ A37 |
+| 1 一键开机 | `OneKeyDistanceActivity.getSettingConfigId:779`；`OneKeyOpenActivity.getSettingConfigId:4224`；`ModeGearView$onSeekChangeListener$1.a:87–178` | `bleKeyDistanceLevel`、`bleKeyStatus` | `cloud:1:distance` → `NEARBY_BLE_UNLOCK`/0x37；开关0x0D/0x0E | A27修复UNKNOWN/非整数/越界穿透和帧编码钳位；TTP 3位全1(raw7)按协议INVALID保持UNKNOWN；写入只记LOCAL_UPDATED，仍未实车确认 | P0安全 / PARTIAL（普通0..7命令档已STATIC_FLOW_VERIFIED、UNIT_TESTED、BUILD_VERIFIED；自定义标定仍BLOCKED）/ A27 |
+| 2 边撑感应 | `TempleInductionActivity.smali:42–153,209`；`VehicleDataManager.smali:10500–10634` | `sideBraceStatus`，严格0/1 | 开启`SLIDE_BRACE_ON`/0x0F；关闭通常`SLIDE_BRACE_OFF`/0x10；特定分支`BRACE_CLOSE_LOCKER_CLOSE`需额外原App条件 | A41复核：切换到关闭时仅当w2非空、H6/F1均为true且`W0()`为true才选特定分支；W0要求`VehicleDataBean.vehicleConfig`含父configId 1021且其child configId可解析为29。KMP未证明H6/F1及该车型分支条件，保持安全门控，不猜映射 | P0 / PARTIAL；特定车型分支BLOCKED / A15/A41（无运行/实车验证） |
+| 3 携出助力 | `SeatCushionSensorActivity.smali:50–108,144`；`VehicleSettingViewModel.smali:20241+`（w0回填） | `pushModeStatus`，由`l76.smali:9503–9524`解析`0x25` bit4–5；原页raw 0/1，0开 | CARRY_OUT_OPEN/CLOSE，11/12 | A40新增TTP解析和同VIN有效LIVE回填；raw非0/1保持UNKNOWN；原BLE写入不变，接受后仍需新鲜回读确认 | P1 / PARTIAL（读取STATIC/Fake/build；无运行/实车验证） / A40 |
+| 4 档位设置 | `TopSpeedActivity.getSettingConfigId:85`；`$setListener$1:83–150`读取车型上下限 | maximumSpeedCurrent；同VIN有效观察进入vehicleValue/cachedValue | MAX_SPEED_SETTING；UI整数km/h原样提交，车型范围未知禁止写入 | bikeSpeedMax只进configuredValue，bikeSpeedMaxDefaultMin/Max仅作已知范围；Controller→forItem→MappedWriter→既有编码；旧观察/VIN/草稿保护。A61复核并通过FirstPhase 24项Fake | P1 / COMPLETE（静态/Fake；无运行/实车验证） / 基线759c05c+A61 |
+| 5 车辆音效 | com/yadea/smartmoto/vehicle/activity/OldVehicleSoundEffectsActivity.smali:506 | alarmRingThemeCurrent | ALARM_THEME | A39/A52复核：原页只提交ALARM_THEME_0/1；同VIN有效TTP raw 0/1回填两项Choice。UNKNOWN由显式“未知”入口进入选项面板，不预选成车辆值；最终命令校验known及0/1。无新缺口 | P2 / PARTIAL（静态映射及Fake已有验证；无运行验证）/ A39/A52 |
+| 7 自动落锁 | com/yadea/smartmoto/vehicle/view/AutoShutDownActivity.smali:505 | leaveVehicleAutoLockStatus, leaveVehicleAutoLockTimeStatus, sideBraceStatus | LEAVE_THE_CAR_AUTO_LOCK_OFF, LEAVE_THE_CAR_AUTO_LOCK_ON, LEAVE_THE_CAR_AUTO_LOCK_TIME | A39/A52：时间只在父开关为同VIN有效LIVE_TTP开启、且无父草稿/提交/在途写入时可编辑；原页`VehicleDataManager.W0`车型门控的等价KMP来源未证实，仍保留UNKNOWN/PARTIAL | P2 / PARTIAL / A39/A52 |
+| 8 一键报失 | `LostReportModeActivity.getSettingConfigId:549`、`onSwClick:387`、`handleReportLossResult:156–324`；`SmsCodeVerifyViewModel$getMsgCode$1.invokeSuspend:191–237`、`$checkCode$1.invokeSuspend:198–257`、`Z0:297–411` | 云端 `VehicleStatusBean.lossState`；原 App `VehicleDataBean.isLoss:4309–4336` 以0为开 | 不走BLE；短信验证后 `common-cmd/low-freq/set-param/loss?vin=...&value=00/01` | KMP 独立 `LostModeGateway` + `LostModeController` + 诊断页；云端 `lossState` 0=开，非0=关；成功后刷新云端状态。A29收紧HTTP 2xx但缺少 `success=true` 的响应处理，避免虚报成功 | P1 / PARTIAL（云端配置/动作已接通；服务端接受不是车辆回读确认；无App/实车验证） / A29 |
+| 9 信息提醒 | `LowPowerActivity:997,1030`；`LowPowerActivity$b.a:43+`取整型进度提交9；VM:11682–11809 | 无已证实TTP；alarmOn:Boolean、alarmPower:Int分别可空配置回填 | 无BLE；Controller.updateLowPowerReminder→CloudWriter→Builder9→现有updateBikeSetting | LowPowerInfo独立开关/百分比；同一AppBottomSheet与82分区。Builder提交alarmOn/alarmPower两个字符串，任一未知拒绝组合写入；失败/取消/旧VIN不伪造成功。LowPowerReminderTest 29/29 | P1 / COMPLETE（云端配置链路；无车辆执行证据） / 基线+A61 |
+| 10 电子围栏 | `UserSelectRangeActivity.getSettingConfigId:846`；A04已核VM/s20字段组合 | 无已证实TTP；distanceOn/distance/centerCircleLon/Lat只作配置快照 | CloudWriter→GeofenceSettings完整性→Builder→原云端请求/结果轮询 | A04：半径200..2000m整数，缺中心点/伴随开关或半径拒绝写入；兄弟字段保留，同VIN与在途刷新保护；结果成功不等于车辆回读。当前缺真实响应时保持UNKNOWN | P0 / CONDITIONAL / A04+A61 |
+| 11 自动开关机 | com/yadea/smartmoto/vehicle/view/AutoOnOffActivity.smali:187 | bleAutoTurnOnOffGearStatus, bleAutoTurnOnOffStatus | AUTO_TURN_ON_OFF_CLOSE, AUTO_TURN_ON_OFF_OPEN, AUTO_TURN_ON_OFF | A39/A52：开关与距离分别从TTP字段回填；距离仅在父开关同VIN有效LIVE_TTP开启、且无父草稿/提交/在途写入时可编辑；无新增已证实缺口 | P2 / PARTIAL（字段/命令映射静态复核；无运行验证）/ A39/A52 |
+| 13 报警音 | `VehicleAlarmActivity.smali:50–108,144`；`VehicleSettingViewModel.smali:20178+`（u0回填） | `alarmSoundSwitchAfterStatus`，由`l76.smali:9314–9321`解析`0x1A` bit0–1；原页raw 0/1，0开 | WARING_SOUND_OPEN/CLOSE→62/63 | A40新增TTP解析和同VIN有效LIVE回填；raw非0/1保持UNKNOWN；原BLE写入不变，接受后仍需新鲜回读确认；不消费未证实DTO云字段 | P1 / PARTIAL（读取STATIC/Fake/build；无运行/实车验证） / A40 |
+| 14 车辆报警灵敏度 | VehicleAlarmSensitivityActivity.onSeekChangeListener；VehicleSettingViewModel TTP回填 | alarmSensitivityStatus，raw 0/1/2 ↔ UI 0/50/100 | ALARM_SENSITIVITY_GEAR→0x5F，参数0/1/2 | 当前HEAD已核实：实时TTP回填、显式刻度写入和已有回读确认；映射/Writer/过滤测试齐全 | P1 / COMPLETE（STATIC/Fake；无运行/实车验证） / A10 |
+| 15 离车定时关机 | com/yadea/smartmoto/vehicle/view/ScheduledShutDownActivity.smali:197 | vehiclePowerDownStatus, vehiclePowerDownTimeStatus | VEHICLE_MANDATORY_POWER_DOWN_CLOSE, VEHICLE_MANDATORY_POWER_DOWN_OPEN, VEHICLE_MANDATORY_POWER_DOWN_TIME | A02：BLE开关0x7B/7C、时间0x7D=2..20min；DTO字段无页面绑定不作配置；原始0/1保持UNKNOWN | P1 / PARTIAL / A02 |
+| 16 倾倒报警 | vehicle/view/DumpNoticeActivity.smali:71–148,234 | 无原页TTP证据 | 无BLE映射 | A13：dumpAlarm独立云端配置/更新，严格目标/稳定ID/在途刷新；结果确认与车辆值分离 | P1 / COMPLETE（云端；无运行/实车验证） / A13 |
+| 17 能量回收开关 | vehicle/view/EnergyRecoveryActivity.smali:389–473,865–1037动态模式 | slideModePowerRecoverStatus | ENERGY_RECOVER_OPEN/CLOSE→13/14 | A12：独立BLE开关；resistanceOn仅DTO，移除猜测云端读写；严格UNKNOWN/稳定ID及新鲜回读 | P0 / CONDITIONAL / A12（无运行/实车验证） |
+| 18 能量回收档位 | vehicle/view/EnergyRecoveryActivity.smali:389–473,865–1037动态模式 | slideModePowerRecoverCurrent | ENERGY_RECOVER_LEVEL→3C | A12：整数1/2/3；组合模式等待开关LIVE回读；最高档显式确认；独立BLE及新鲜回读 | P0 / CONDITIONAL / A12（无运行/实车验证） |
+| 19 自动大灯 | com/yadea/smartmoto/vehicle/view/AutomaticLightActivity.smali:144 | automaticHeadlightFunctionStatus | AUTOMATIC_HEADLIGHT_CLOSE, AUTOMATIC_HEADLIGHT_OPEN | A06：严格已知开关/稳定ID/失效观察降级；同VIN新鲜回读确认。36关闭二次确认；53无已证实云端配置，禁用猜测字段 | P0 / COMPLETE / A06（BLE；无运行/实车验证） |
+| 20 车辆音量 | com/yadea/smartmoto/vehicle/view/VehicleVolumeActivity.smali:87 | alarmWarningVolumeLevel | VOLUME | A11：原页0/1/2三档；拒绝默认未知、取整钳位和越界观察；独立回读确认 | P0 / COMPLETE / A11（BLE；无运行/实车验证） |
+| 21 伴我回家灯 | com/yadea/smartmoto/vehicle/view/BackLightActivity.smali:178 | withGoHomeStatus, withGoHomeTimeStatus | COMMAND_WITH_GO_HOME_CLOSE, COMMAND_WITH_GO_HOME_OPEN, COMMAND_WITH_GO_HOME_TIME_SETTING | A02：BLE0x83/84、0x85索引0..3=15/30/45/60秒；开关和时间独立 | P1 / COMPLETE / A02 |
+| 24 紧急联系人 | `EmergencyContactActivity.getSettingConfigId:964`；`SosContactActivity.getSettingConfigIdList:1083` | EmergencyContactsData云端`userName/userMobile/emergencyContactName/emergencyContactMobile` | 不走车辆BLE；VM.R6查询、s6保存 | KMP共用`YadeaEmergencyContactGateway` select/insert；A26修正VIN隔离、取消传播及旧请求保护。实际只有Android MainActivity注入Controller；Desktop虽有JVM transport但入口未接入且未提供Android等价deviceId/clientInfo，iOS/JS/Wasm transport为`UnavailableHttpTransport`，未伪造网络能力 | P1 / PARTIAL；iOS/JS/Wasm BLOCKED（transport缺失），Desktop PARTIAL（未注入） / A26/A42 |
+| 25 密码解锁 | `PassWordUnlockActivity.getSettingConfigId:845`；`sendUnlockPasswordSetting:310–343`；`PassWordUnlockActivity$a.onNotifyDataCallBack:84–145`；`sendUnlockPasswordSetting$lambda$6:348–386`；`toggleSwitch:464–508`；`updateUI:628–821`；`l76.smali:9714–9725` | `passwordUnlockStatus`由TTP byte `0x31`解码；0/2关、1开、3特殊提示；设置结果仅原页`needReadStatus`有效期内且结果0确认 | KMP ID25通过 `VehicleSettingCommands.forItem` 映射BLE `0x80/0x81`；密码提交命令`0x82`由独立密码Controller发送 | A30移除无Smali依据的通用云字段映射、状态3保持UNKNOWN。A48限制同VIN、LIVE_TTP、序号晚于基线且结果0确认；A55窗口从BLE send返回后计2000ms，云接受、BLE提交、车辆回读分别记录，并以消息tone隔离切换开关反馈。独立密码云端操作与设备状态仍非原子整体事务，整体PARTIAL | P1 / PARTIAL / A30/A48/A55 |
+| 26 转向灯自动回位 | com/yadea/smartmoto/vehicle/view/TurnSignalActivity.smali:283 | turnSignalReturnsAutomaticallyStatus | COMMAND_DIRECTION_LIGHT_RESET_OFF, COMMAND_DIRECTION_LIGHT_RESET_ON | A06：严格已知开关/稳定ID/失效观察降级；同VIN新鲜回读确认。36关闭二次确认；53无已证实云端配置，禁用猜测字段 | P0 / COMPLETE / A06（BLE；无运行/实车验证） |
+| 27 设防模式 | com/yadea/smartmoto/vehicle/view/ArmedModeActivity.smali:231 | offModeStatus | FORTIFY_MODE_AUTO, FORTIFY_MODE_NO | A03：TTP回填已核；显式Choice→Controller→forItem→MappedWriter，最终边界拒绝未知/越界/伪造选项；无云端猜测 | P0 / COMPLETE / A03 |
+| 31 速度单位 | com/yadea/smartmoto/vehicle/view/SpeedUnitActivity.smali:232<br>com/yadea/smartmoto/vehicle/view/DistanceUnitActivity.smali:156 | metricSystemStatus | IMPERIAL_UNIT_KM, IMPERIAL_UNIT_MILES | A03：TTP回填已核；显式Choice→Controller→forItem→MappedWriter，最终边界拒绝未知/越界/伪造选项；无云端猜测 | P0 / COMPLETE / A03 |
+| 32 倾倒提醒 | com/yadea/smartmoto/vehicle/view/DumpWarningActivity.smali:144 | tiltWarningStatus | TILT_WARNING_CLOSE, TILT_WARNING_OPEN | A10：严格已知开关/稳定ID/无效观察；45改用原页constSpeedState | P0 / COMPLETE / A10（BLE；无运行/实车验证） |
+| 33 模拟声浪 | vehicle/view/SimulatedSoundActivity.smali:onSwClick207–297,onCheckChange128–205；VM21499–21709；Binding342/430/572 | simulatedSoundWaveStatus、ModeStatus、VolumeStatus；OnlineStatus=0开关门控 | 95/96开关已接通；97模式/98音量无既有帧 | A17：同VIN新鲜设备可用许可保护Controller/实际Writer/Mapper；模式0/1、音量1..16独立只读回填，缺失/非法不伪造；云端目录决定子项存在 | P0 / PARTIAL；模式/音量写入BLOCKED / A17（无运行/实车验证） |
+| 36 刹车断电 | com/yadea/smartmoto/vehicle/view/BrakePowerOffActivity.smali:155 | brakePowerDownFunctionStatus | BRAKE_OUTAGE_CLOSE, BRAKE_OUTAGE_OPEN | A06：严格已知开关/稳定ID/失效观察降级；同VIN新鲜回读确认。36关闭二次确认；53无已证实云端配置，禁用猜测字段 | P0 / COMPLETE / A06（BLE；无运行/实车验证） |
+| 37 TCS 车身稳定 | com/yadea/smartmoto/vehicle/view/BodyStabilityActivity.smali:154 | tcsWorkMode | TCS_BODY_STABILITY, TCS_BODY_STABILITY | A07：严格已知开关、稳定ID、失效观察降级；TCS0..7合法域；同VIN新鲜回读确认 | P0 / COMPLETE / A07（BLE；无运行/实车验证） |
+| 38 ABS 防抱死 | com/yadea/smartmoto/vehicle/view/AntiLockActivity.smali:152 | absFunctionStatus | ABS_ANTI_LOCK_CLOSE, ABS_ANTI_LOCK_OPEN | A07：严格已知开关、稳定ID、失效观察降级；TCS0..7合法域；同VIN新鲜回读确认 | P0 / COMPLETE / A07（BLE；无运行/实车验证） |
+| 39 边撑自动关机 | com/yadea/smartmoto/vehicle/view/BraceAutoShutDownActivity.smali:376 | leaveVehicleAutoLockStatus, leaveVehicleAutoLockTimeStatus, sideBraceStatus | LEAVE_THE_CAR_AUTO_LOCK_OFF, LEAVE_THE_CAR_AUTO_LOCK_ON, LEAVE_THE_CAR_AUTO_LOCK_TIME | A39/A52：与ID7共享原App锁状态/时间命令并保持独立条目；时间要求同VIN有效LIVE_TTP父开关开启且无父草稿/提交/在途写入；原`VehicleDataManager.W0`车型条件的KMP等价来源未证实，不伪造开启状态 | P2 / PARTIAL / A39/A52 |
+| 40 彩蛋音效 | vehicle/view/EggSoundActivity.smali:88–207,306 | 无原页TTP证据 | 无BLE映射 | A13：colorEggSoundEffect配置/开启，关闭CLEAR_SOUND_EFFECT=7（修正旧0），valueJson同7；严格UNKNOWN/稳定ID | P0 / COMPLETE（云端；无运行/实车验证） / A13 |
+| 41 自定义音效 | `OldVehicleSoundEffectsActivity.getSettingConfigId:506`；入口转入自定义音效目录/启动音效流程 | KMP使用独立`CustomSoundController`云端目录/资源状态；无KMP BLE音效传输回读 | 自定义应用云端调用存在；原App启动音效BLE应用未接入KMP | 云端资源目录、开关、setResourceBike及结果轮询已在KMP；原App `BootSoundEffectActivity.applySound:644–940`另包含`BLE_CLEAR_SOUND`、`BleSoundHelper.k`与场景操作。KMP无这些调用；不得把云端接受当车辆应用确认 | P1 / PARTIAL；BLE应用链路BLOCKED待协议/平台能力专审 |
+| 42 车辆显示剩余里程 | com/yadea/smartmoto/vehicle/view/ShowInstrumentEnduranceActivity.smali:58–218,260 | remainingMileageDebugStatus | DISPLAY_REMAINING_MILEAGE_CLOSE/OPEN，A5/A4 | A14：严格TTP开关；开启先读同VIN cal2资格，非空提示仅说明不发送；Controller→带本次资格的Item→实际Writer→命令；接受与回读分离 | P0 / CONDITIONAL / A14（无运行/实车验证） |
+| 43 倒车模式 | com/yadea/smartmoto/vehicle/view/ReversingFunctionActivity.smali:144 | reversingState | REVERSING_CLOSE, REVERSING_OPEN | A10：严格已知开关/稳定ID/无效观察；45改用原页constSpeedState | P0 / COMPLETE / A10（BLE；无运行/实车验证） |
+| 44 婴儿车模式 | com/yadea/smartmoto/vehicle/view/HelpPromoteActivity.smali:144 | helpCarState | STROLLER_CLOSE, STROLLER_OPEN | A10：严格已知开关/稳定ID/无效观察；45改用原页constSpeedState | P0 / COMPLETE / A10（BLE；无运行/实车验证） |
+| 45 定速巡航 | com/yadea/smartmoto/vehicle/view/ConstantSpeedModeActivity.smali:144 | constSpeedState | CONST_SPEED_CLOSE, CONST_SPEED_OPEN | A10：严格已知开关/稳定ID/无效观察；45改用原页constSpeedState | P0 / COMPLETE / A10（BLE；无运行/实车验证） |
+| 46 陡坡缓降 | com/yadea/smartmoto/vehicle/activity/SlopeDescentActivity.smali:154 | steepSlopeState | BLE_SLOP_DESCENT_CLOSE, BLE_SLOP_DESCENT_OPEN | A07：严格已知开关、稳定ID、失效观察降级；TCS0..7合法域；同VIN新鲜回读确认 | P0 / COMPLETE / A07（BLE；无运行/实车验证） |
+| 47 充电功率 | com/yadea/smartmoto/vehicle/view/ChargingPowerActivity.smali:628 | batteryChargingPowerStatus, batteryChargingPowerValue | COMMAND_CONST_CHARGING_POWER_SWITCH/0xC9, COMMAND_CONST_CHARGING_POWER_VALUE/0xCA | A43复核：页面200..1000W；l76.z读取0x71原始值并×50，KMP此前错误×2，A43修正。云端与LIVE_TTP分离；写入限制200..1000W且50W档 | P1 / PARTIAL（静态/Fake/构建；无运行及实车验证） / A01+A43 |
+| 48 充电上限 | com/yadea/smartmoto/vehicle/view/ChargeCapActivity.smali:438 | batteryChargingLimitValue，TTP 0x70 bit3..5 | COMMAND_CONST_CHARGING_LIMIT_VALUE/0xCB | A43复核APK资源`layout_charging_cap.xml`明确SeekBar 75..100；`VehicleSettingViewModel`将云配置`chargeUlVal`限制75..100并回退75，TTP raw0/1→75、2..6→80..100。KMP保留UNKNOWN配置占位；云端接受75..100整数，BLE仅编码5%档，不把显示刻度标签误作强制步进 | P2 / PARTIAL（无运行及实车验证） / A01+A43 |
+| 49 坡道驻停 | com/yadea/smartmoto/vehicle/view/RampStopsActivity.smali:144 | rampSlopeState | BLE_RAMP_SLOP_CLOSE, BLE_RAMP_SLOP_OPEN | A07：严格已知开关、稳定ID、失效观察降级；TCS0..7合法域；同VIN新鲜回读确认 | P0 / COMPLETE / A07（BLE；无运行/实车验证） |
+| 50 仪表风格切换 | com/yadea/smartmoto/vehicle/activity/GaugeStyleHandOffActivity.smali:522 | panelThemeCurrent | COMMAND_BIKE_PANEL_THEME_TYPE | A03：TTP回填已核；显式Choice→Controller→forItem→MappedWriter，最终边界拒绝未知/越界/伪造选项；无云端猜测 | P0 / COMPLETE / A03 |
+| 51 仪表时间同步 | `BleMeterTimeSyncActivity.onSwClick:67–187`；`onSwClick$lambda$1:190–209` 发 `ble_sync_gauge_time`；`VehicleService` 在 `syncTimeResultStatus==5` 时延迟1秒重试；`MainActivityLogic.W0:2037` 接事件、`q0:6464–6485` 取本地HHmmss并发命令；`DateUtils.getCurrentHMS:39–107`；`BleBicycleCommandManager.generateBleCommand:~1290–1368`；`qg:~2530` | `syncTimeResultStatus`/`syncTimeResult` 只作来源标记的上报回显；当前回显只接受已证实0/1，既不是偏好值也不是操作回执 | `COMMAND_CONST_TIME_SYNC_OPEN/CLOSE`→0xC1；手动/失败延迟事件→`COMMAND_CONST_TIME_SYNC`/0xC0。原帧为40字节FF后接时、分、秒各自 `decInt2hexString`；当前KMP缺0xC0命令构造及两个事件触发链 | A18保留独立 `TimeSyncStatusReport`、VIN与缓存/live来源，未知开关目标拒绝。KMP没有 `ble_sync_gauge_time` 触发器；A58复核l76.G两位解析不可能产生raw5，不能将服务比较5当作可信失败码。把0xC0直接合并到C1 Writer会混淆开关写入与同步结果/失败语义，需单独操作状态及触发调用链后才能安全实现 | P0 / PARTIAL；0xC0实际同步及失败重试 BLOCKED（A18/A56；无运行/实车验证） |
+| 52 手动距离自定义 | `OneKeyOpenActivity.getSettingConfigId:4224`返回1；52只在4197+影响入口/埋点；独立`CustomPowerOnDistancesActivity` | 独立测距事务，无已证实TTP配置回填 | VM `c1/b1`发送测距开始/结束；Activity中断发送中断；结束后上报`phoneBluetoothRecord/add` | A31：不再将缺省bleDistance伪造为3；confId52距离子项UNKNOWN/只读，Mapper/Builder停止消费该字段；`CloudCarSettingWriter`最终边界拒绝confId52 Slider，BLE fallback/云端Gateway均不调用。测距结果与该云字段关联仍未证实 | P1 / BLOCKED（未知值覆盖与盲写风险已关闭；校准持久化/字段映射仍待证） / A31 |
+| 53 边撑开机 | com/yadea/smartmoto/vehicle/view/BracketPoweredActivity.smali:146 | templeSettingStatus | COMMAND_CONST_TEMPLE_SETTING, COMMAND_CONST_TEMPLE_SETTING | A06：严格已知开关/稳定ID/失效观察降级；同VIN新鲜回读确认。36关闭二次确认；53无已证实云端配置，禁用猜测字段 | P0 / COMPLETE / A06（BLE；无运行/实车验证） |
+| 54 电压设置 | com/yadea/smartmoto/vehicle/view/VoltagePlatformActivity.smali:100 | voltageSettingStatus | COMMAND_CONST_VOLTAGE_SETTING | A03：TTP回填已核；显式Choice→Controller→forItem→MappedWriter，最终边界拒绝未知/越界/伪造选项；无云端猜测 | P0 / COMPLETE / A03 |
+| 55 FREE 自由模式 | `VehicleCustomizeActivity:802–858`四个param_customize字段→setMultiParams→sendVehicleSetting；getSettingConfigId:1452 | customizeThrottleSensitivity/ EnergyLevel为0..2，EnergyState/Tcs为0..1；四项齐全才建立观察 | CUSTOMIZE_SETTING/0xC8；四项不可变已验证payload | UI→Controller完整性→forItem→CustomizeCommandParameters→VehicleSettingCommand构造重验→既有Encoder；没有默认补兄弟字段，VIN切换废弃草稿，刷新保留草稿，接受与新回读分离。FirstPhase 24项Fake | P0 / COMPLETE（静态/Fake；无运行/实车验证） / 基线759c05c+A61 |
+| 58 最高车速预设 | `MaxSpeedSettingActivity.getSettingConfigId:220`及$a选项提交；VM最大车速回填分支:20720–21126 | maximumSpeedCurrent保留实际km/h，不作为Choice索引 | MAX_SPEED_SETTING；三个选项发车型min/max/0，0不限速 | bikeSpeedMax只进configuredValue；bikeModelTopSpeedMin/Max完整合法才生成预设。Controller、Mapper拒绝非整数/非法范围和未知车型边界，不把初始位置当配置。FirstPhase 24项Fake | P1 / COMPLETE（静态/Fake；无运行/实车验证） / 基线759c05c+A61 |
+| 59 报警锁 | com/yadea/smartmoto/vehicle/view/ScheduledShutDown2Activity.smali:210 | vehiclePowerDownStatus, vehiclePowerDownTimeStatus | VEHICLE_MANDATORY_POWER_DOWN_CLOSE, VEHICLE_MANDATORY_POWER_DOWN_OPEN, VEHICLE_MANDATORY_POWER_DOWN_TIME | A02：BLE同开关、0x7D原始0=30秒、1..20=分钟；UNKNOWN无默认；别名并发保护 | P1 / COMPLETE / A02 |
+| 60 电池设置 | `CapacitySettingActivity.getSettingConfigId:297`；A01/A44已核选项/开关 | capacitySettingStatus/capacitySwitchStatus；同VIN实时和缓存分离 | 0xCC开关、0xCD容量；13/15/22/25/32/38Ah | A01消除默认及钳位，最终参数校验；A44核对配置值与TTP，云端容量开关无原页绑定，保持UNKNOWN，不猜字段。整体保留车型/云端分支限制 | P0 / PARTIAL / A01/A44+A61 |
+| 61 安全限速 | `MaxSpeedLimitActivity:610`；`$onSeekChangeListener$1.e:48–110`；VM:12432读取highestSpeedLimit | maximumSpeedCurrent只进车辆/缓存观察；配置来自highestSpeedLimit | BLE MAX_SPEED_SETTING；Cloud PARAM_SETTING HIGHEST_SPEED_LIMIT，value/valueJson/highestSpeedLimit保持同一整数 | 0不限速，非零15..车型上限且不超过120；拒绝负数/小数/越界/未知范围。configuredValue不覆盖实时值，写入接受不确认车辆。FirstPhase 24项Fake | P1 / COMPLETE（静态/Fake；无运行/实车验证） / 基线759c05c+A61 |
+| 62 座椅加热 | `HeatedSeatsActivity.getSettingConfigId:2596`；A44–A46已核即时与独立排程 | seatHeatSwitchStatus/seatHeatLevelStatus；0/1/2三档，不消费无绑定DTO默认值 | SEAT_HEAT_SWITCH/LEVEL既有BLE；HeatedSeatTasks独立云端CRUD | A45移除未证实seatHeating/seatHeatingLevel配置回填；A46完成排程列表/创建/修改/删除/启停，HH:mm/重复/VIN/最多3条保护，云端任务成功不作车辆执行确认 | P0 / PARTIAL（配置绑定和实际执行仍有缺口） / A01/A44–A46+A61 |
+| 63 超级狂暴模式 | com/yadea/smartmoto/vehicle/view/TPowerActivity.smali:114 | tPowerStatus | COMMAND_CONST_T_POWER_SETTING, COMMAND_CONST_T_POWER_SETTING | A08：63/68/79读写1开0关，72读写0开1关；严格UNKNOWN/稳定ID/观察及最终参数保护 | P0 / COMPLETE / A08（BLE；无运行/实车验证） |
+| 64 辅助推行 | vehicle/view/HelpPromotePlusActivity:onCbClick94–122,onSwClick124–165；$a.a:40–70 | customDriveLevelStatus0..2、customDriveSwitchStatus==1、helpCarState0/1 | A8/A9、D0=0/1、D1=0..2，均独立提交 | A23：Controller/实际Writer/forItem/forConfigId/原始命令边界拒绝未知、伪造ID和非法目标；无效后续观察降级；保留原有连接/开机/主开关UI门控 | P0 / COMPLETE（BLE静态/Fake；无运行/实车验证） / A23 |
+| 68 急刹爆闪 | com/yadea/smartmoto/vehicle/view/SuddenBrakingActivity.smali:147 | quickBrakeLightStatus | COMMAND_QUICK_BRAKE_LIGHT_SWITCH, COMMAND_QUICK_BRAKE_LIGHT_SWITCH | A08：63/68/79读写1开0关，72读写0开1关；严格UNKNOWN/稳定ID/观察及最终参数保护 | P0 / COMPLETE / A08（BLE；无运行/实车验证） |
+| 69 前向碰撞预警（FCW） | vehicle/radar/RadarBaseActivity.getSettingConfigIdList:548–658；VehicleSettingViewModel.b9:25055–25077 | frontCollisionWarning；仅原值1为开，0/2为关，全1无效 | COMMAND_FRONT_COLLISION→0x13A，参数0/1 | A24：按各自confId动态展示/授权；UNKNOWN不显示关闭态；同VIN新鲜TTP回填及回读确认；无云端值映射 | P1 / COMPLETE（BLE静态/Fake；无运行/实车验证） / A24 |
+| 70 盲区监测（BSD） | vehicle/radar/RadarBaseActivity.getSettingConfigIdList:548–658；VehicleSettingViewModel.b9:25160–25183 | bsdRadar；仅原值1为开，0/2为关，全1无效 | COMMAND_RADAR_BSD→0x12E，参数0/1 | A24：仅目录含confId 70时展示并继承其权限；UNKNOWN保持未知；同VIN新鲜TTP回填及回读确认；无云端值映射 | P1 / COMPLETE（BLE静态/Fake；无运行/实车验证） / A24 |
+| 78 后向碰撞预警（RCW） | vehicle/radar/RadarBaseActivity.getSettingConfigIdList:548–658；VehicleSettingViewModel.b9:25093–25115 | rcwRadarSwitch；仅原值1为开，0/2为关，全1无效 | COMMAND_RADAR_RCW→0x12D，参数0/1 | A24：仅目录含confId 78时展示并继承其权限；UNKNOWN保持未知；同VIN新鲜TTP回填及回读确认；无云端值映射 | P1 / COMPLETE（BLE静态/Fake；无运行/实车验证） / A24 |
+| 82 电话告警 | VM:10976–11072提交、12200–12235回填；s20:1561–1576；LowPowerRemindChangePop.e:311/g:653 | 无已证实TTP；lowBatTelWarning整数0/1、lowBatWarningStartTime/EndTime字符串HH:mm各自可空 | 无BLE；updateLowPowerReminder/editLowPowerTimes→既有Controller/CloudWriter/Builder82 | 与9共用一个AppBottomSheet，开关独立；开关提交flag+两时间，时间修改只提交两时间。选择器10分钟步进，不跨午夜；重叠按原页调开10分钟，23:50边界改23:40–23:50；未知伴随值不伪造。29项Fake通过 | P1 / COMPLETE（云端配置链路；无电话实际触发验证） / 基线+A61 |
+| 71 仪表设置 | GaugeSettingsActivity.getSettingConfigId:621；observe$2；refreshCarInfo:512；VehicleSettingViewModel.Z6:18732/Z8:18810；jp6.k:574–670、f84.a/b | bikeInfoSyncName由CarSettingBean回填；无已证实TTP回读 | updateBikeSetting字段bikeInfoSyncName:Int(0/1)；立即同步POST protocol-lowfreq/bike-info-sync-name/refresh?vin=...，签名body含_gateway=True和vin | A25配置解析/回填/开关写入；A59补独立立即同步动作，只有同VIN已加载71/可写/明确开启且无草稿和在途更新时允许；请求receipt与开关值/车辆确认分离，取消及旧VIN/代次隔离 | P1 / PARTIAL（配置/立即同步STATIC/Fake/build；仪表结果无关联事务，无运行/车辆验证） / A25/A59 |
+| 72 长续航模式 | 独立页`EnduranceModeActivity.setListener$lambda$2`；动态页`SimpleSwitchItemView.v`→`CarSettingsInlineOperationHelper.y/s` | `longEnduranceStatus`，raw 0=开 | 两条原App路径均写`LONG_ENDURANCE_SETTING`，但独立页checked→1，动态bikeConfigVos页checked→0（`s:1866`对目标值异或1）；KMP当前动态列表沿用后者 | 既有KMP动态映射checked→0、unchecked→1与动态页一致；原App独立页参数相反，跨入口一致性未证实，不得无条件统一两条路径 | P0 / PARTIAL（路径差异需保持显式；无运行/实车验证） / A32 |
+| 73 氛围灯 | com/yadea/smartmoto/vehicle/view/FeelLightSettingActivity.smali:2404 | ambientStatus、show/color/operation、RGB1/2 | C3开关；F7完整模式组合 | A05：完整TTP回填/独立开关/不可变复合命令/新鲜回读比较；未知禁止默认补齐，完整配置才可编辑 | P0 / CONDITIONAL / A05 |
+| 75 定位器防盗 | vehicle/view/IotTamperProofActivity.smali:50–158,194；VM.t4:30788→p4 | iotRemoveAlarm，严格0/1 | 原FA；本任务禁止新增帧；云端tamperProofIotEnable仅证实整数1 | A16：可靠TTP/缓存隔离；移除无读绑定的云端配置推断；阻止未证实0关闭；开启接受后等待新鲜TTP | P0 / PARTIAL，关闭及BLE帧BLOCKED / A16 |
+| 76 定位开关 | vehicle/locationswitch/LocationSwitchActivity.smali:145–218,241–295,319 | 无已证实TTP；positioningFunc只进configuredValue | 原param-setting：POSITIONING_FUNC，0/1；返回ID轮询 | A16：同VIN云端onlineState检查、关闭确认、精确参数、实际Writer保留本次ID；缺ID不猜confId；结果成功仍非车辆回读 | P0 / CONDITIONAL / A16（无运行/实车验证） |
+| 77 休眠模式 | HibernateModeActivity:onImmediately624–682,onAuto517–623,onModifyTime683–753,sendCommand1143–1333；VM.P4及f72 | sleepModeSwitch严格0/1；立即配置sleepMode；排程无TTP证据 | 133进入+云端标记联动；排程纯云端 | A20云端进入、A21蓝牙进入+sleepMode标记；A22独立autoSleepSwitch/dayCount配置/编辑/保存后重读，开/改1..30天，关闭明确0/1；同VIN在线/互斥/来源与确认分离 | P0 / CONDITIONAL / A20–A22（无运行/实车验证） |
+| 79 座垫感应上电 | com/yadea/smartmoto/vehicle/view/SeatPowerUpActivity.smali:304 | seatPowerStatus | COMMAND_SEAT_POWER_UP, COMMAND_SEAT_POWER_UP | A08：63/68/79读写1开0关，72读写0开1关；严格UNKNOWN/稳定ID/观察及最终参数保护 | P0 / COMPLETE / A08（BLE；无运行/实车验证） |
+| 80 OTD 开关 | 独立`OTDActivity.onSwClick:68–108`；动态`SimpleSwitchItemView.v`→`CarSettingsInlineOperationHelper.y/s:1842–1846` | `otdSwitch`，独立页回填 raw 1=开 | 两路径均发`COMMAND_OTD_SWITCH`，独立页checked→0，动态bikeConfigVos页checked→1（`s`直接传目标布尔）；KMP当前动态列表沿用后者 | 既有KMP动态映射checked→1、unchecked→0与内联Smali一致；原App独立页参数相反，跨入口一致性未证实，不得无条件统一两条路径 | P0 / PARTIAL（路径差异需保持显式；无运行/实车验证） / A33 |
+| 81 大灯延时 | com/yadea/smartmoto/vehicle/view/DelayLightActivity.smali:443 | withGoHomeStatus, withGoHomeTimeStatus | COMMAND_WITH_GO_HOME_CLOSE, COMMAND_WITH_GO_HOME_OPEN, COMMAND_WITH_GO_HOME_TIME_SETTING | A02：BLE0x83/84、0x85索引0..3=5/10/15/30秒；开关和时间独立 | P1 / COMPLETE / A02 |
+| 84 安全辅助小蓝灯 | com/yadea/smartmoto/vehicle/view/AssistDriveLightActivity.smali:330 | blueLightSwitch | BLE_CONFIG_ASSIST_DRIVE_LIGHT, BLE_CONFIG_ASSIST_DRIVE_LIGHT | A09：四项读写1开0关，修正三项参数反向；严格UNKNOWN/稳定ID/观察及最终参数保护 | P0 / COMPLETE / A09（BLE；无运行/实车验证） |
+| 85 SOS 联系人 | `SosContactActivity.getSettingConfigId:1933`；`getSettingConfigIdList:1083`含24/91 | 与ID24共用EmergencyContactsData云端字段 | 不走车辆BLE；`addOwnerInfo`/`addContactInfo`→`insertData:1170`→VM.s6 | KMP ID85入口复用联系人BottomSheet和独立Gateway；UI受同一个可选EmergencyContactController控制，平台实例化/transport限制同ID24；ID91 SOS开关仍单独映射 | P1 / PARTIAL；平台支持限制见ID24 / A26/A42 |
+| 86 仪表亮度调节 | com/yadea/smartmoto/vehicle/view/BrightnessAdjustmentActivity.smali:430 | brightnessAdjustSwitch, brightnessAdjustValue | BRIGHTNESS_ADJUST_SWITCH, BRIGHTNESS_ADJUST_VALUE | A11：开关与整数0..100独立；去除伪造80；UI连接/供电门控，Controller要求开关有效LIVE回读才调亮度；无已证实云端配置 | P0 / CONDITIONAL / A11（BLE；无运行/实车验证） |
+| 88 自定义音效 | `OldVehicleSoundEffectsActivity`共享入口及动态目录项；与41共用音效管理流程 | 同ID41；KMP独立`CustomSoundController` | 同ID41 | 当前云端资源管理链路存在；原App启动音效应用还需设备侧BLE操作，KMP未接入；两ID是否在所有车型均同路径仍依赖动态目录门控 | P1 / PARTIAL；BLE应用链路BLOCKED待协议/平台能力专审 |
+| 89 辅助骑行 | vehicle/view/HelpPromotePlus2Activity:onCbClick94–130,onSwClick132–173；$a.a | customDriveLevelStatus0..2、customDriveSwitchStatus==2、helpCarState0/1 | A8/A9、D0=0/2、D1=0..2，均独立提交 | A23：保持89与64不同的D0参数；严格UNKNOWN/稳定ID/目标范围/失效观察；缓存、云端、接受与车辆确认分离 | P0 / COMPLETE（BLE静态/Fake；无运行/实车验证） / A23 |
+| 90 赛道模式 | com/yadea/smartmoto/vehicle/view/TrackModeActivity.smali:131 | trackModeStatus | TRACK_MODE, TRACK_MODE | A09：四项读写1开0关，修正三项参数反向；严格UNKNOWN/稳定ID/观察及最终参数保护 | P0 / COMPLETE / A09（BLE；无运行/实车验证） |
+| 91 SOS 紧急呼叫 | `SosContactActivity.getSettingConfigIdList:1083`包含24/91；`onSwClick:1222–1380`在提交前要求车主姓名/手机号及紧急联系人姓名/手机号均非空；`VehicleSettingViewModel.P4` confId=91写`sosEmergencyCall`，`sosEmergencyCall`以1回显开 | 原App从`CarSettingBean.sosEmergencyCall`回填云端配置，未发现TTP车辆状态绑定；开关经`d9`进入P4云端更新 | KMP `CarSettingsGateway.kt` `VALUE_KEYS`/`parseConfiguredValue`/Builder 映射 `sosEmergencyCall`；通用 CloudWriter 更新，刷新仍写configuredValue，不伪造vehicleValue | A50/A58接通联系人门槛与宿主编辑器；A60更正两方向均要求同VIN四项资料，Controller最终入口与UI一致，缺资料不调用Writer也不变更已有值；ID91可打开联系人编辑Sheet。配置读取/写入静态闭环，运行态未验证 | P1 / PARTIAL（配置静态链路完整；联系人门槛UNIT_TESTED；无App运行/云端/车辆验证） / A50 |
+| 92 自定义骑行 | `VehicleCustomizeActivity2:935–991`四个param_customize字段→CUSTOMIZE_SETTING；getSettingConfigId:1887 | 同55四项，原始合法域分别0..2/0..2/0..1/0..1 | CUSTOMIZE_SETTING/0xC8；与55共用不可变已验证payload，目录权限独立 | 同55完整性、最终命令边界、失败/取消/VIN/新鲜回读隔离；不重复实现。FirstPhase 24项Fake通过 | P0 / COMPLETE（静态/Fake；无运行/实车验证） / 基线759c05c+A61 |
+| 93 静音模式 | QuietModeActivity:sendCommand130–227,setListener303起,getSettingConfigId250；qg6019–6045 | 原页clearCheck，无可靠当前值读绑定 | COMMAND_DISABLE_OVERSPEED_ALERT→141，经独立order39控制路径 | A19阻断错误普通3E设置帧；Controller/实际Writer/Mapper/原始命令构造均拒绝，目录入口只读UNKNOWN；不猜云端字段 | P0 / BLOCKED；正确39发送须改受保护编码 / A19（无运行/实车验证） |
+| 94 档位记忆 | com/yadea/smartmoto/vehicle/view/GearMemoryActivity.smali:298 | gearMemorySettingFeedback | COMMAND_GEAR_MEMORY, COMMAND_GEAR_MEMORY | A09：四项读写1开0关，修正三项参数反向；严格UNKNOWN/稳定ID/观察及最终参数保护 | P0 / COMPLETE / A09（BLE；无运行/实车验证） |
+| 95 微信互联 | `CarSettingsFooterRegistry.buildAll:9–11`仅在`r20.j("95")`且主用户时加入；`i:615+`门控 | 本仓库规范要求微信互联隐藏；KMP `CarSettingsGateway.toItems` 对95返回null | 不接入通用Writer；未证明应作为车辆设置恢复 | 按项目约束不展示，不恢复入口 | P3 / NOT_APPLICABLE（仓库明确隐藏） / A53+A61 |
+| 1005 自定义按键 | `CustomizeKeyActivity.getFunctionId:107+`、`getFunctionName:303+`、结果监听`590–604` | `l76.d`从byte`0x6C`解两个4-bit；`customFunctionLong/Short`，15哨兵被解析为-1；`qv:3025–3070`跳过-1并消费raw 0..14 | `forItem(cloud:1005:short/long)`→0x131/0x130→`VehicleSettingFrameEncoder` nibble 4–7/0–3 | `0..8`映射选项0..8；Smali显示名函数将其他有效raw显示“无定义”，选择该选项提交14。KMP保持UNKNOWN占位可编辑但不提交，校验确切条目和域；直接命令边界同步校验 | P1 / 写入边界完成，实际车辆回读仍PARTIAL / A35 |
+| 66 自动校准 | `VehicleDataManager.V0:10180–10298`检查车辆配置父`1002`的子项`66`；`RangingStateHelper.autoCalibrationOnlyFlag:156–177`及`manualCalibrationOnlyFlag:694+`用该能力和其他范围状态选择校准流程；真正入口为`OneKeyOpenActivity.getSettingConfigId:4224`（confId=1），`showGuidePop:3871–3918`分流自动/手动引导 | 没有独立车辆值或TTP绑定；`MaxSpeedSettingActivity`是confId=58，代码中的`"66"`还用于统计埋点，不能作为ID66配置写入证据 | 校准属于一键开机/钥匙范围流程；本 Smali 片段未证明可将66作为`updateBikeSetting`或普通BLE设置值写入 | KMP `BLUETOOTH_KEY_IDS`将目录项66映射只读Info并禁止通用Writer；没有等价车辆校准事务。保留只读，避免把能力门控误当开关；需要完整RangingState/钥匙校准接口后再实现 | P1 / CONDITIONAL、PARTIAL；车辆校准事务BLOCKED / A51（静态审计；无运行/实车验证） |
+| special:meter_wallpaper_skin 壁纸皮肤设置 | `CarSettingsNavigation.m`检查仪表连接/开机/P档；`WallpaperSkinListFragment.v`→`d32.s`→`s4.p` 签名 GET `theme/queryAppPage`；`WallpaperViewModel` 校验下载文件 MD5 | 本地仪表 Tab 支持图片导入、预览和独立上传；云端下发的 special 行已接目录，Android 支持手动下载、取消、重试和 MD5 校验 | 封面和详情图不作为安装包；下载校验和传输回执不等于仪表应用成功 | 兼容性、安装及恢复默认回执待核实，见 [仪表皮肤](../../vehicle/instrument-skin-completion-plan.md)；不修改本地传输协议 | P2 / PARTIAL（目录及下载校验已接，应用与恢复默认未开放） / A53/A61 |
+| special:meter_gauge_sync 车辆信息同步 | `MsgAsyncActivity.refreshCarInfo:188–200`与`$observe$2`→VM.Z6/jp6.k；操作与71共享字段bikeInfoSyncName | A59已为实际cloud:71接通配置开关/立即刷新；special-only行仍无独立面板 | 原页刷新是POST protocol-lowfreq/bike-info-sync-name/refresh；不是ID51时间帧 | 内容已核实，不再标“内容待审”；special目录权限与conf71能否等价尚无证据。未下发71时不借special授权写71，不从标题构造配置；保留入口差异 | P2 / PARTIAL（special-only权限/配置绑定BLOCKED） / A53/A59/A61 |
+| special:footer_intelligence 用户智能识别 | `FamilyCarSettingActivity$initView$1.invoke:64–113`明确主账号授权后开机识别用户并应用其参数；Activity.initListener:425/setListener:1159 | KMP解析BikeConfig.isIntelligence但无独立家庭/身份设置流程 | 不是普通全车设置；子项沿用多个已有ID，但用户授权和默认车辆参数作用域不同 | 缺个人设置作用域、身份授权、各子项读取/提交契约；不能复用全车Controller旁路。记录BLOCKED子流程，禁止把isIntelligence当单个可写开关 | P2 / PARTIAL（个性化授权/提交BLOCKED） / A53/A61 |
+| special:footer_lab 实验室 | `LabExplorationActivity`实际注解路由/car_setting/LabActivity；VM.a1:560→x20.a:233–345，经固定Registry/Resolver及y20门控 | KMP已按云端izLab/isUserLabFun展示实验室分类；special点击仅只读说明 | 原页还包含用户身份/微信/SOS等条件化入口；x20.b:346+、y20.c:120+消费isUserLabFun，不等同全部分类项 | 云端实验室设置已复用现有编辑器；原App聚合页还含未完成独立流程，不能硬编码复制Registry或把分类与原页全量等价。保留导航差异，无新增参数 | P2 / PARTIAL（聚合入口覆盖受独立子流程限制） / A54/A61 |
+| footer_device_detail 设备详情 | `CarSettingsFooterRegistry.b`固定生成；回调取VehicleInfoBean→ARouterHelper.k0 | KMP VehicleHub已有Info Tab→VehicleInfoScreen，显示TTP/Profile/云状态；special行没有等价导航 | 只读设备资料入口，不是车辆设置写入项 | 两页数据契约不同，未证明VehicleInfoBean完整字段均进入KMP Profile；不能仅凭“信息”标题认定等价，也不为此新增车辆写入。保留资料/导航差异 | P3 / PARTIAL（只读资料页覆盖差异） / A53/A61 |
+
+## 动态与独立流程
+
+- EnergyRecoveryActivity：动态17/18；CustomizeKeyActivity：1005；RadarActivity/RadarBaseActivity：69/70/78；不是未发现的空 confId 设置。
+- WallpaperSkinActivity、MsgAsyncActivity已按实际目标页和共享流程复核，见上方special行。ReadyP及其他无固定ID页面见下表，不从埋点ID创建云端条目。
+- ID41/88 使用 CustomSoundGateway/Controller，不能按通用命令缺失标记为未实现。
+- ID51 syncTimeResultStatus 已被排除车辆实际值确认；没有关联事务证据时不建立确认。
+
+### 无固定 confId 的补充页面审计（A61）
+
+以下5项计入功能地图总数，独立于83个数字ID和5个动态入口；不根据页面名合并到已知ID。不能安全写入的原因与具体缺口分开列明。
+
+| 功能键 | 原 App 页面/方法证据 | 已证实读取 | 已证实写入 | KMP与缺口 | 优先级/状态 |
+|---|---|---|---|---|---|
+| independent:ready_p 启动P档 | `ReadyPActivity.getSettingConfigId:146`返回空；onSwClick:50–110；VM:24395–24435；qg:4801–4821 | TTP.readyP；KMP已解析extended.readyP，但没有独立设置消费 | 旧checked取反→COMMAND_READY_P，qg映射0xE4；字面量129是埋点，不是confId | KMP无动态目录绑定/独立编辑器/已接通E4编码；不能新增猜测ID129或修改受保护帧。读取解析不等于UI回填 | P2 / BLOCKED（目录与编码边界） |
+| independent:low_power_mode 低功耗模式 | `LowPowerViewModel.W0:82–184`；LowPowerModeInfoActivity.handleResult:118–224/initWindow/setListener | 原页结果回调更新不可再次操作的开关；未证明可靠持久配置/车辆回读 | POST protocol/control-vehicle/low-power，签名body含vin；不同于9/82低电量提醒 | KMP无独立事务；进入后的状态读取/退出语义、原页门控与结果权威来源未闭环，禁止将HTTP成功伪装车辆低功耗开启 | P2 / BLOCKED（控制事务与确认） |
+| independent:multifunction 多功能键旧页 | `MultifunctionActivity.openSettingPopup:62–75`；ShortSettingsPopup.c0:382–460 | 弹窗三项双闪/里程/报警音，未见保存配置回填 | c0只显示选中文字并关闭弹窗，未见云端/BLE提交 | 不能把此旧页未经证实的枚举映射到已存在1005自定义按键；原页持久化与命令证据不足 | P3 / BLOCKED（原App保存路径未证实） |
+| independent:start_light 启动灯旧页 | `StartLightActivity.getViewModel:84–103`；StartLightViewModel.initModel为空；ActivityStartLightBindingImpl:249→VM.q3:30072 | Binding消费Boolean LiveData，但x字段具体车辆来源与独立页面绑定未闭环 | Activity无已证实提交监听/请求；不能仅凭开关和SeekBar构造参数 | KMP无此独立页；没有可安全接入的字段/写入范围，不把自动大灯当启动灯 | P3 / BLOCKED（业务绑定/提交证据） |
+| independent:temperature_unit 温度单位旧页 | `TemperatureUnitActivity.onCheckChange:62–105`；TemperatureUnitViewModel.initModel为空 | UI取RadioButton文字更新TextView，无持久化/车辆回填证据 | 当前可见方法仅切换本页文本，onCreate为native不可由现有Smali证明完整行为 | KMP未新增该项；不能映射到速度/距离单位或猜摄氏/华氏车辆命令 | P3 / BLOCKED（原始持久化/命令未证实） |
+
+`SmartBootActivity`单独核对为peripherals/boot外设配对，`m0:770–864`进入外设连接/服务，`x0:933+`调用PeripheralsHelper.unbindPeripheralAccessories；属于外设绑定，NOT_APPLICABLE，不计入上述设置总数。ConfigSettingActivity组合19/31已有覆盖，不重复计数。
+
+## 拆分条目速查
+
+以下 ID 用于定位拆分控件。权限、通道和回执按上表及源码核实。
+
+| 条目 ID | confId | 用途 |
+| --- | --- | --- |
+| cloud:7:time / cloud:39:time | 7/39 | 自动锁定时间 |
+| cloud:10:distance | 10 | 电子围栏半径 |
+| cloud:47:enable | 47 | 充电功率开关 |
+| cloud:52:distance | 52 | 感应解锁距离 |
+| cloud:60:enable / cloud:60:level | 60 | 电池容量开关/档位 |
+| cloud:62:level | 62 | 座椅加热档位 |
+| cloud:15:time / cloud:59:time | 15/59 | 定时关机时间 |
+| cloud:81:time | 81 | 大灯延时时间 |
+| cloud:86:value | 86 | 仪表亮度值 |
+| cloud:64:adaptive / cloud:64:level | 64 | 自适应推行/速度 |
+| cloud:89:adaptive / cloud:89:level | 89 | 自适应推行/速度 |
+| cloud:69:fcw / :rcw / :bsd | 69 | 雷达分项 |
+| cloud:1005:short / :long | 1005 | 自定义按键 |

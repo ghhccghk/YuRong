@@ -1,5 +1,7 @@
 # 车辆设置修复记录
 
+逐项现行状态见 [设置矩阵](VEHICLE_SETTINGS_MATRIX.md)。VS 条目记录当时的判断、变更与验证，勘误见各专题与 A01–A61 记录。
+
 ## VS-001 — VIN 与加载代次隔离
 
 - 状态：COMPLETE
@@ -495,3 +497,11 @@
 - 测试源码：`SeventhRoundUnknownValueTest.kt`，已编译、未执行。
 - Commits：`55cdd5b`、`1b2c248`、`719103f`。
 - 未完成：50 仪表风格缺少回读，直接标 UNKNOWN 会让 UI 永久禁用，需先分离草稿值与车辆回读状态。
+
+## A01 至 A61 审计记录
+
+- 2026-11-12 收尾覆盖 93 个审计实体。41 项 COMPLETE 仅指对应作用域中的静态与 Fake 必要链路，真机和车辆执行另行验证。A01–A61 逐批提交、证据和实际验证保留在 Git 的 `bc97320:docs/vehicle-settings/AUTONOMOUS_REPAIR_HISTORY.md`，基线与最终统计见同一提交的 `AUTONOMOUS_REPAIR_FINAL_REPORT.md`。
+- A58 在 `4ec625a` 补齐 Android 宿主联系人和密码 Controller 向车辆页面的转发，A59 在 `7092deb` 接入 ID71 独立立即同步，A60 在 `f63bc59` 补齐 SOS 开启和关闭两向的同 VIN 联系人完整性门槛。相应的配置与执行状态保持独立。
+- A27 在 `d971f7a2` 将 `VehicleSettingFrameEncoder` 的 0x37 钳位更改为严格类型与范围检查。这超出当次审计的帧编码范围，收尾如实记录。ID51 的 C0 试作已撤回，对应试作测试不计入保留代码验证。
+- 第四至第六轮报告连同 Activity 审计可从 Git 的 `4535ef2:docs/vehicle-settings-activity-audit.md` 和该提交下的同轮报告追溯。第七轮报告以 `14e7369:docs/vehicle-settings/seventh-round-report.md` 为历史入口。
+- 每项复核要串起目录、权限、参数类型与取值、帧与回读。离线验收覆盖空值、非法值、快速修改、切 VIN、请求过期、断连和失败。分别记录测试源码编译、测试执行与设备验证，依 [AGENTS.md](../../../AGENTS.md) 执行。

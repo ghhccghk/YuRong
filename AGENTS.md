@@ -1,188 +1,53 @@
-# AI 协作规范
+# 御戎 AI 协作规范
 
-本文件适用于所有参与本仓库的 AI 编码工具。修改代码前先阅读本文件，并遵守其中的界面架构、提交和验证要求。
+修改前阅读本文件及相关专题文档。项目入口与构建方式见 [README.md](README.md)。
 
-## 项目定位
+## 工程入口
 
-这是 Kotlin Multiplatform Compose 项目，目标平台包括 Android、iOS、Desktop/JVM、JS 和 Wasm。
+- `shared/src/commonMain` 存放 Compose UI、业务状态和协议。Android、iOS、Desktop/JVM、JS、WasmJS 实现放在对应的 `*Main`。共享改动应保持各目标可编译。
+- `androidApp` 与 `desktopApp` 提供宿主和平台能力注入。`iosApp` 是 SwiftUI 宿主，`webApp` 提供 JS 和 WasmJS 入口，`navigationReceiverSimulator` 是独立的 JVM 仪表投屏接收模拟器。
+- Kotlin 入口相对于 `shared/src/commonMain/kotlin/top/ghhccghk/yadea/`。导航查阅 `ui/MainNavigation.kt`、`ui/screens/MainScreen.kt` 和 `ui/components/UiShell.kt`。按业务查阅 [车辆开发指南](docs/vehicle/README.md) 和 [功能矩阵](docs/agent/FEATURE_MATRIX.md)。
 
-- 共享业务和 UI 代码位于 `shared/src/commonMain`。
-- 平台实现位于 `androidMain`、`iosMain`、`jvmMain`、`jsMain`、`wasmJsMain`。
-- 不得为了 Android 的便利破坏其他目标平台编译。
-- UI 重构不得顺手修改蓝牙、Wi-Fi、投屏协议、帧发送等领域逻辑。
-- 原 App 行为以 `F:\android app code\YadeaHook\temp_smali` 的 smali 为准；命令 ID、参数范围、状态位必须有 smali 或抓包依据，不得凭字段名猜测后直接写入车辆。
+## 双主题与导航
 
-## 双主题架构
+- 共用一份业务页面、状态和回调。`UiThemeStyle.Miuix` 与 `UiThemeStyle.Material3` 分别使用原生控件。默认 Miuix，经「更多 → 应用设置」即时切换，保留当前导航与业务状态。
+- 业务页面使用 `AppDesign` 和 `App*` 语义组件，视觉分支由组件内的 `AppStyleContent` 等机制处理。新增能力先扩展共享组件。使用明确的 import 或别名，两套 `LocalContentColor` 在各自分支处理。组件使用语义参数，并保持相同的回调时机、启用状态和提交行为。`modifier` 作用于最外层可布局节点，语义图标提供描述，开关、选项和导航保留无障碍角色。
+- `MainNavigation` 的路由栈统一处理「车辆 / 连接 / 更多」及子页返回。窄屏用底栏，宽屏用侧栏。Miuix 由原生顶部栏承担标题，Material 3 保留页面内标题。应用设置使用 `AppAdaptiveTwoColumn`，窄屏单栏、宽屏双栏。页面水平方向只消费一次 `AppDesign.dimensions` 中的留白。详见 [共享 UI 指南](docs/ui/README.md)。
 
-应用保留两套原生界面：
+## 外观、设置和平台能力
 
-- `UiThemeStyle.Miuix`：HyperOS/Miuix 风格。
-- `UiThemeStyle.Material3`：保留原有 Material Design 3 界面。
+- `AppAppearance` 是统一外观配置，保持界面风格、深浅色、颜色来源、种子色、预设、调色板、AMOLED 和动画的字段语义。Compose 通过 `rememberAppAppearance(AppPreferences)` 异步更新。扩展外观时先维护模型和设置 key，再接入 `AppTheme`。
+- `AppPreferenceKeys` 定义 key、类型和默认值。`AppPreferences` 负责 schema、编解码、错误回退和 Flow。保持已发布 key 和类型，损坏值与未知枚举使用安全默认值，未来 schema 保留数据并阻止覆盖。默认值、迁移和未来版本保护须有测试覆盖。
+- 设置 I/O 统一经 `PreferenceStore` 的 `read/observe/write/delete/clear`，平台后端只清理应用自身的 key。Android 注入 `AndroidSecretStore` 存储认证 token，处理旧值迁移和失败。会话更新或清理失败时重新读取实际存储状态并提示。见 [工程审计](docs/agent/PROJECT_AUDIT.md)。
+- Android 提供车辆 BLE。JVM、iOS、JS、WasmJS 使用 `UnsupportedBleAdapter`。先扩展 `BleCapabilities` 和共享契约，再接平台实现，通过 `BleErrors` 表达失败。Android/JVM 实现字符串请求体的 HTTP 及 TCP/UDP，iOS/JS/WasmJS HTTP 使用 `UnavailableHttpTransport`，TCP/UDP 目前不可用。见 [BLE 与平台传输](docs/vehicle/ble-platform-capabilities.md)。
 
-必须坚持以下规则：
+## 车辆状态与设置
 
-1. **一份业务页面，两套原生实现。**
-   业务层只描述状态、语义和回调；Material 3 与 Miuix 的视觉分支留在 UI 组件内部。
-2. **不把 Miuix 做成 Material 换色。**
-   Miuix 模式优先使用 `MiuixTheme`、`MiuixCard`、`MiuixButton`、`MiuixTextField`、`MiuixSlider`、`MiuixSwitchPreference`、`MiuixScaffold`、`MiuixTopAppBar` 和 `MiuixNavigationBar`。
-3. **不把 Material 3 改造成仿 MIUI。**
-   Material 3 模式保留原有 M3 控件、排版和交互。
-4. **业务页面不得直接混用两套主题类型。**
-   页面通过 `AppDesign`、`AppText`、`AppCard`、`AppButton`、`AppTextField`、`AppSlider`、`AppSwitchPreference`、`AppScaffold` 等语义 API 访问界面。
-5. **风格切换必须即时生效。**
-   入口固定在“设置”页，默认使用 Miuix，并允许切换回 Material 3。
+- 车辆行为的本地参照为 `F:\android app code\YadeaHook\temp_smali`。命令 ID、参数域、帧长、位域、读写分支与回执须有 Smali 或抓包依据。证据不足的写入降级为只读、禁用或隐藏。UI 修改严守 BLE、Wi-Fi、投屏、帧发送、音效传输和 OTA 协议边界。
+- 车辆首页通过 `VehicleHomeStatusPolicy` 按 VIN 选择实时 TTP、最近云端上报或符合条件的离线缓存。状态来源、缓存和可执行车控条件各自判断。首页与 Android 小组件共用 `VehicleLockStateResolver`。
+- 设置项、分组、排序和权限来自当前 VIN 的 `selectBikeSettingByVin` 响应中的 `bikeConfigVos`。`isAuth=false` 为只读，缺少该字段按未禁止处理。`izLab=0`、`isUserLabFun` 和实验室入口依目录归组。同一 confId 的多个控件使用独立稳定 ID，例如 `cloud:64:adaptive`。X1 编号 `001/002/003` 保留字符串。
+- 按设置项和已验证通道分流。通用 `CloudCarSettingWriter` 在 BLE 已连接且存在合法映射时先尝试 `MappedCarSettingWriter`，BLE 不可用或失败时仅对支持的条目尝试云端。纯云端项及电子围栏、定位、休眠、密码、联系人等按各自流程门控并处理结果。修改命令映射时同步核对 `VehicleSettingCommands`、`VehicleSettingFrameEncoder` 和状态回读。
+- `CarSettingsController` 按 VIN、加载代次和新鲜观察隔离异步结果。配置值、草稿、提交值、缓存、实时 `TtpInfo.extended` 与确认分别保存。写入失败或需要确认却超时时按条目约定回滚并提示。BLE 提交、云端接受、车辆确认分别记录。车辆确认须有该流程的回执或新鲜回读。关闭 TCS/ABS 等安全功能前二次确认。
+- 安全限速 0 为不限速，非零最低 15 km/h。充电功率范围 200–1000 W。微信互联保持隐藏。见 [车辆设置矩阵](docs/agent/vehicle-settings/VEHICLE_SETTINGS_MATRIX.md)、[证据索引](docs/agent/vehicle-settings/VEHICLE_SETTINGS_EVIDENCE.md) 和 [已知缺口](docs/agent/vehicle-settings/VEHICLE_SETTINGS_ISSUES.md)。
+- confId 41/88 共用两层自定义音效界面。第一层含开关、周次数与分类，第二层在独立 `AppBottomSheet` 列出当前分类的资源。Android 通过 `SoundPreviewPlayer` 试听，其余平台隐藏试听入口。本地二进制上传待接入，保留添加已有音频 URL 的路径。
 
-## 代码入口
+## 主题图、仪表与投屏
 
-| 文件 | 职责 |
-| --- | --- |
-| `shared/src/commonMain/kotlin/top/ghhccghk/yadea/ui/theme/UiTheme.kt` | `UiThemeStyle`、双主题、`AppDesign` 颜色/排版/形状 token、`AppStyleContent` |
-| `shared/src/commonMain/kotlin/top/ghhccghk/yadea/ui/components/UiComponents.kt` | 双风格语义控件 |
-| `shared/src/commonMain/kotlin/top/ghhccghk/yadea/ui/components/UiShell.kt` | Scaffold、TopAppBar、底部导航 |
-| `shared/src/commonMain/kotlin/top/ghhccghk/yadea/ui/screens/SettingsScreen.kt` | 界面风格设置 |
-| `shared/src/commonMain/kotlin/top/ghhccghk/yadea/ui/screens/MainScreen.kt` | 应用导航与页面入口 |
-| `shared/src/commonMain/kotlin/top/ghhccghk/yadea/ui/screens/CarSettingsScreen.kt` | 车辆设置页面、自定义音效二级面板与试听入口 |
-| `shared/src/commonMain/kotlin/top/ghhccghk/yadea/carsetting/CarSettingsGateway.kt` | 云端车辆设置读取/写入、`bikeConfigVos` 映射 |
-| `shared/src/commonMain/kotlin/top/ghhccghk/yadea/carsetting/VehicleSettingCommands.kt` | confId/条目到车辆命令的映射 |
-| `shared/src/commonMain/kotlin/top/ghhccghk/yadea/carsetting/VehicleSettingFrameEncoder.kt` | 已确认的 BLE 设置帧编码 |
-| `shared/src/commonMain/kotlin/top/ghhccghk/yadea/carsetting/CustomSoundGateway.kt` | 自定义音效列表、应用、开关、资源管理 |
-| `shared/src/commonMain/kotlin/top/ghhccghk/yadea/carsetting/SoundPreviewPlayer.kt` | 自定义音效试听的跨平台接口 |
-| `shared/src/commonMain/kotlin/top/ghhccghk/yadea/vehicle/VehicleCloudTheme.kt` | 云端主题读取、`loveCarImgUrl` 映射、按 VIN 缓存与定制款判定 |
+- 车辆背景先切换到当前 VIN 的缓存再异步刷新。优先使用动态 `bannerVehicleBgImg`，其次云端 `loveCarImgUrl`，最后纯色。定制款依据该 VIN 的动态主题是否含 `bannerVehicleBgImg`。联动角色覆盖只持久化本机，有「跟随云端」入口。车身图用 `skinPicUrl`，缺失时回退 `imgUrl`。
+- 车辆背景取色跟踪实际背景 URL。角色、VIN 或深浅色变化导致 URL 变化时重新取色。图片采用跨平台资源解码，平台实现负责下载。无可解码背景时禁用该选项，缺图或取色失败时回退保存的种子色。提取值只影响当前渲染。
+- 实体仪表的本地皮肤生成、预览、导出和上传分别处理。云端皮肤目录受 VIN、车型、账号和配置项门控，Android 已接入下载校验。云端包的应用与恢复默认仍须核实独立事务和仪表回执。见 [仪表皮肤](docs/vehicle/instrument-skin-completion-plan.md)。
+- 投屏能力由 `FrameSourceCapability` 表达。Android 将 `content/file` 与 `http/https/rtsp` 分流。CarWith、CarLife+ 通过 Android 车联帧源提供画面和本机触控，可用性依赖设备组件和会话。前台服务和音频路由留在平台层。遵守协商帧率，落后时丢弃过期播放槽。见 [车辆开发指南](docs/vehicle/README.md)。
 
-新增可复用 Composable 时：
+## 验证与提交
 
-- 公共参数优先使用业务语义，例如 `selected`、`checked`、`onClick`、`onValueChange`。
-- 不向业务页面暴露 Material 或 Miuix 私有状态和颜色类型。
-- 两种风格必须保持相同的回调时机、启用状态和提交行为。
-- `modifier` 应用于最外层可布局节点。
-- 图标必须提供 `contentDescription`；选择、开关和导航组件保持正确的可访问性角色。
-- 避免魔法值，优先使用 `AppDesign` token。
-
-## 组件替换约束
-
-- 修改 UI 时先复用现有 `App*` 组件；缺少能力时扩展组件，不在页面内复制实现。
-- 禁止对源码做宽泛字符串替换。曾因替换 `Button(` 产生 `AppOutlinedAppButton`、`SourceAppButton` 等错误名称。
-- 使用明确 import 和 `as` 别名区分 Material 3 与 Miuix 同名组件。
-- Material 3 和 Miuix 的 `LocalContentColor` 是不同类型；需要文本继承控件颜色时必须同时处理当前风格对应的 CompositionLocal。
-- 页面标题在 Miuix 模式由原生 TopAppBar 承担；Material 3 模式保留页面内标题，避免重复显示。
-
-## 车辆设置与云端配置
-
-车辆设置遵循“云端决定有哪些项、本地只负责展示与写入”的原则。
-
-- `vehiclebase/bike-setting/selectBikeSettingByVin` 返回的 `bikeConfigVos` 是设置项、分组、排序和权限的唯一来源。不得在页面里硬编码某车型应该出现哪些设置。
-- `isAuth=false` 表示只读；云端缺少 `isAuth` 时按未禁止处理。`izLab=0`、`isUserLabFun` 和实验室入口归入实验室分组。
-- 设置写入优先走 `updateBikeSetting`；只有 smali 已确认字段和帧格式时才回退到 BLE。不得发送猜测出来的命令。
-- `VehicleSettingCommands` 与 `VehicleSettingFrameEncoder` 必须同步修改：新增命令时同时确认 commandType、commandId、参数范围、位域位置和帧长。
-- 一个 confId 可能拆成多个语义控件（例如充电功率、感应距离、推行档位、亮度、雷达），追加项要有稳定的条目 id，例如 `cloud:64:adaptive`。
-- 车辆状态能回读的项必须从 `TtpInfo.extended` 回填；没有回读字段的项不得伪造“已确认”状态。
-- 写操作采用乐观更新；失败或车辆未确认时必须回滚并提示。安全相关项（TCS/ABS 等）关闭前必须二次确认。
-- 已确认的特殊约束：安全限速 `0` 表示不限速，非零最低 `15 km/h`；充电功率范围 `200..1000W`；微信互联当前隐藏。
-
-## 自定义音效
-
-- confId `41` 与 `88` 都是“自定义音效”入口，必须共用同一套管理界面。
-- 官方页面结构是两层：第一层为开关、每周设置次数、音效分类；点击分类后使用第二个 `AppBottomSheet` 展示该分类音效列表。不要把所有资源平铺在第一层。
-- 分类来自 `vehiclebase/bike-model/selectConfigListByVin` 的 `zdyyx001.sonConfigs`；当前选中项来自 `resourceBike/queryResourceBikeList`；每周次数来自 `resourcesBike/queryCountSetResourceBike`（`count` 是剩余次数，`total` 是上限）。
-- 应用音效使用 `resourcesBike/setResourceBike`，并按 `sonConfId` 区分分类；结果用 `resourcesBike/queryResultSetResourceBike` 轮询。
-- 用户资源列表、重命名、删除、添加分别使用 `resource/queryResourceList`、`resource/renameUserResource`、`resource/deleteUserResource`、`resource/addUserResource`。
-- 试听通过 `SoundPreviewPlayer`；Android 使用 `MediaPlayer`，其他平台当前明确为不可用，UI 应隐藏试听按钮，不能假装播放成功。
-- 本地音频上传链路已确认为 `oss/generateSignUrl/v2`（`fileType=12`）→ `PUT signedUrl` → `resource/addUserResource`。当前 `HttpTransport` 只支持字符串请求体，未完成二进制上传前不得移除“添加已有音频 URL”的可用入口。
-
-## 云端主题
-
-- 用户当前主题来自 `user/theme/queryUserApplyThemeAndVariedTheme`，使用 POST、网关签名，业务字段为 `cityCode`、`vin`、`modelNo`、`seriesCode`。
-- 车辆页云端背景只取 `userApplyThemeVo.themeImageVos` 中 `range1=1 && range2=2` 的 `pictureUrl`，对应 `ThemeConfigCard.loveCarImgUrl`。
-- `range1` 只接受 `2/3/1/5/4`；`range2=0` 是未选中图，`range2=1` 是选中图，不能混用为车辆背景。
-- 车辆本体图按原 `VehicleInfoBean.getVehicleImage()` 使用 `skinPicUrl`，为空时回退 `imgUrl`。不得再把 `skinPicUrl` 当车辆页全屏背景。
-- 是否定制款以当前 VIN 的动态主题配置是否包含 `bannerVehicleBgImg` 为准；不得用 `loveCarImgUrl`、`dLinkTag` 或车型号单独推断。
-- `bikeGameThemeVOList.colorType` 映射绝区零联动主题：`1=金色/Lycaon/冯·莱卡恩`、`2=橙色/Bangboo/邦布`、`3=粉色/Ellen Joe/艾莲·乔`，背景取对应资产中的 `bannerVehicleBgImg.icon.url`，并按亮/暗主题选择变体。
-- 原 App 没有写入 `colorType` 的云端接口；应用设置中的角色选择只能作为本机外观覆盖，不得伪称已修改云端车辆主题，并必须提供“跟随云端”恢复入口。
-- 车辆页背景优先级固定为动态主题 `bannerVehicleBgImg` → 云端 `loveCarImgUrl` → 纯色兜底；不要用装饰性渐变替代缺失背景。
-- 背景取色必须跟随当前实际背景 URL；切换联动角色或深浅色时应重新提取，不能继续沿用上一张背景的主色。
-- 云端主题按 VIN 缓存；切换车辆时必须先切到对应 VIN 的缓存，再异步刷新，禁止短暂沿用上一辆车背景。
-
-## BLE 与平台适配
-
-- 平台不支持 BLE 时必须使用明确的 `UnsupportedBleAdapter` / `BleCapabilities` / `BleErrors` 表达，不得实现假装成功的空适配器。
-- Android、JVM、iOS、JS、Wasm 的适配器必须保持同一接口语义；新增能力先补 `BleCapabilities`，再接入平台实现。
-- 车辆帧编码、OTA、Wi-Fi 投屏和自定义音效传输不得因 UI 重构被顺手修改。
-- 投屏视频源必须遵守车辆协商帧率；解码落后时应丢弃过期播放槽，不得连续补发旧帧。
-- Android 视频源按 `content/file` 与 `http/https/rtsp` 分流数据源；不得把网络 URL 一律交给只适合本地 ContentProvider 的路径。
-- 没有视频帧源实现的平台必须在 `FrameSourceCapability` 中明确禁用视频模式，公共 UI 和协议层不得写平台分支。
-
-## 主题配置与持久化
-
-主题和设置必须保持“配置模型、存储抽象、平台后端、Compose 绑定”分离。
-
-- `AppAppearance` 是唯一的主题配置模型，至少保持 `uiStyle`、`themeMode`、`colorSource`、`seedColorArgb`、`presetId`、`paletteStyle`、`amoledDarkEnabled`、`themeAnimationsEnabled` 的语义稳定。
-- `AppColorSource.VehicleBackground` 表示从当前车辆背景图提取种子色；只有存在可解码背景图时才能选择。
-- 图片提取色只用于当前渲染，不覆盖用户保存的 `seedColorArgb`；背景缺失或取色失败时必须回退到原种子色。
-- 图片下载和字节解码使用 Compose Multiplatform 跨平台资源解码链路；各平台只提供下载实现，不在业务页面写平台分支。
-- `AppPreferenceKeys` 是设置 key、类型和默认值的唯一来源。已发布的 key 不得随意改名或改变类型。
-- `PreferenceStore` 只提供 `read`、`observe`、`write`、`delete`、`clear`；业务 UI 不直接访问 SharedPreferences、NSUserDefaults、localStorage 或 Java Preferences。
-- 平台持久化后端放在各平台 sourceSet：
-  - Android：`SharedPreferencesPreferenceStore`
-  - Desktop/JVM：`JavaPreferencesStore`
-  - JS/Wasm：`LocalStoragePreferenceStore`
-  - iOS：`NSUserDefaultsPreferenceStore`
-- `AppPreferences` 负责版本、字段编码、未知值回退和 Flow 组合。读取损坏值或未知枚举时必须返回安全默认值，不得让应用崩溃。
-- Composable 中只通过 `rememberAppAppearance(AppPreferences)` 读取和更新配置；写入应异步执行并保持当前 UI 状态可用。
-- schema version、默认值和迁移策略必须有测试。未知版本不能覆盖有效配置。
-- 需要新主题能力时，先扩展 `AppAppearance`/`AppPreferenceKeys`，再接入 `AppTheme`，禁止在页面内临时保存颜色或模式。
-- 平台后端的 `clear` 只清理本应用的设置 key，不删除无关用户数据。
-
-## Git 提交
-
-- 修改完一个独立功能后立即提交，不在一个提交中混放多个不相关功能。
-- 推荐提交类型：`feat`、`fix`、`refactor`、`test`、`build`、`docs`。
-- 提交前执行 `git diff --check`，确认没有意外空白或未完成代码。
-- 工作区可能已有用户暂存的 `docs/实现方案/*.artifact.md`、未跟踪日志和构建产物。提交时必须使用明确的 pathspec，只提交本次功能涉及的文件。
-- 不得把用户暂存的文档、`*.log`、崩溃日志、APK/截图或未跟踪的审计文档混入功能提交。
-- 不提交构建产物、IDE 临时文件或调试日志。
-- 不修改用户已经提交的历史，除非用户明确要求。
-
-## 验证要求
-
-默认只做编译和构建验证。用户明确要求“不要运行测试，防止 IP 被风控”时，不得执行 `jvmTest`、真实登录、车辆设置写入、OTA、音效上传或任何会触发云端/车辆请求的测试。
-
-UI 或共享代码修改后至少运行：
+文档变更检查相对链接和 `git diff --check`。共享 UI 或业务代码变更编译 JVM、JS 和 WasmJS。涉及 Android 或 Desktop 时追加相应构建。Windows 使用现有 Gradle 缓存，iOS 运行或打包使用 macOS/Xcode。
 
 ```powershell
 $env:GRADLE_USER_HOME = "C:\Users\DozenOregano696\.gradle"
 .\gradlew.bat :shared:compileKotlinJvm :shared:compileKotlinJs :shared:compileKotlinWasmJs
-```
-
-涉及 Android 或 Desktop 时运行：
-
-```powershell
-$env:GRADLE_USER_HOME = "C:\Users\DozenOregano696\.gradle"
 .\gradlew.bat :androidApp:assembleDebug :desktopApp:build
 ```
 
-只有在用户明确要求且测试不发起真实网络/车辆请求时才运行：
-
-```powershell
-$env:GRADLE_USER_HOME = "C:\Users\DozenOregano696\.gradle"
-.\gradlew.bat :shared:jvmTest
-```
-
-如果 Gradle 因 `.gradle` 缓存目录在工作区外而失败，应申请一次受限提权执行构建；不要为了绕过权限把 Gradle 缓存指到临时目录并重新下载依赖。
-
-界面结构调整还应检查：
-
-- Miuix 与 Material 3 两种风格。
-- 浅色和深色模式。
-- 首次显示、设置切换和页面切换。
-- 窄屏、宽屏、长文本和禁用状态。
-- Android/Desktop 实际构建；能够在本机运行时再做截图或视觉检查。
-
-只报告真实运行过的验证，不把计划中的检查写成已通过。
-
-## 外部参考
-
-- Miuix 文档：[compose-miuix-ui.github.io/miuix/zh_CN](https://compose-miuix-ui.github.io/miuix/zh_CN)
-- Miuix 源码：[github.com/compose-miuix-ui/miuix](https://github.com/compose-miuix-ui/miuix)
-- MeowUI：[github.com/lingqiqi5211/MeowUI](https://github.com/lingqiqi5211/MeowUI)
-
-MeowUI 只作为“一份业务 API、两套原生实现”的架构参考。它是 Android Library，不能直接作为本项目 `commonMain` 的跨平台依赖。
+- `:shared:compileTestKotlinJvm` 只编译测试源码。`:shared:jvmTest` 在用户明确要求且测试无需真实网络或车辆时执行。用户要求「不要运行测试」时，跳过 JVM 测试及真实登录、云端请求、车辆写入、OTA 和音效上传等测试。
+- UI 结构变更检查双主题、浅深色、首次显示、主题及页面切换、宽窄屏、长文本和禁用状态。有可运行环境时做视觉检查。分别报告实际执行过的静态检查、编译、测试、真机和实车验证。
+- 提交前检查 `git status --short`、`git diff --check` 和最终提交范围。独立变更用明确 pathspec 单独提交。保护用户已经暂存及未跟踪的文件，尤其是原始证据、APK、截图、日志和构建产物。清理文档时先迁移有效内容，再按明确路径删除旧稿。保持既有提交历史。
