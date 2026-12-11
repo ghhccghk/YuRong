@@ -22,7 +22,7 @@
 - `VehicleProfileSource` 提供车辆资料。车身图优先取 `skinPicUrl`，回退 `imgUrl`。`VehicleCloudTheme` 按 VIN 缓存动态主题和用户云端背景，切车后立即使用当前 VIN 的缓存。云端应用主题由签名 POST `user/theme/queryUserApplyThemeAndVariedTheme` 读取，参数为 `cityCode/vin/modelNo/seriesCode`。用户背景只取 `userApplyThemeVo.themeImageVos` 中 `range1=1 && range2=2` 的 `pictureUrl`。`range1` 接受 2/3/1/5/4。`range2=0/1` 是未选中/选中图。
 - 背景优先级为 `bannerVehicleBgImg` → `loveCarImgUrl` → 纯色。当前 VIN 的动态配置存在 `bannerVehicleBgImg` 时判定为定制款。`bikeGameThemeVOList.colorType` 的 1/2/3 分别对应金色莱卡恩、橙色邦布、粉色艾莲·乔。角色覆盖只保存在本机，可恢复「跟随云端」，浅深色使用各自图片，取色随最终背景 URL。
 - 车辆设置由 `CarSettingsGateway` 读取 VIN 的 `bikeConfigVos`，由 `CarSettingsController` 负责条目、草稿、权限与回执。通用写入走 `CloudCarSettingWriter` 的 BLE / 云端分流，独立设置复用其 Controller 与 Gateway。`CloudCarSettingWriter`、`VehicleSettingCommands` 和 `VehicleSettingFrameEncoder` 的支持范围需逐项核实。
-- 登录使用 `AuthController` 与 `YadeaAuthGateway`，登录态经 `AppPreferences` 与宿主的 `SecretStore` 管理。车联网入口由车辆资料中的 `iotService` 驱动。Expire days 小于 0 表示到期，小于 −90 显示「查看服务」。
+- 登录使用 `AuthController` 与 `YadeaAuthGateway`，登录态经 `AppPreferences` 与宿主的 `SecretStore` 管理。车联网期限使用 `iotExpireDays` 与 `iotCardExpireTime` 判断。天数小于 0 或已超出到期时间均为到期，仅有日期时有效至该日结束，无时区时按 UTC+8 解释。两项均无法判断时显示「未知」。天数小于 −90 时续费入口显示「查看服务」。
 
 ## OTA、仪表与导航投屏
 

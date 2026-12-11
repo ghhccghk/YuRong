@@ -25,7 +25,7 @@ object VehicleHomeStatusPolicy {
 
         return VehicleHomeStatus(
             info = null,
-            origin = current?.origin,
+            origin = null,
             mayUseCloudFallback = connected || !iotServiceExpired,
         )
     }

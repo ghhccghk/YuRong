@@ -33,6 +33,7 @@ import top.ghhccghk.yadea.vehicle.VehiclePowerStateResolver
 import top.ghhccghk.yadea.vehicle.VehicleProfile
 import top.ghhccghk.yadea.vehicle.VehicleCloudTheme
 import top.ghhccghk.yadea.vehicle.VehicleCloudStatus
+import top.ghhccghk.yadea.vehicle.VehicleIotServiceValidity
 
 /**
  * 车辆信息页。
@@ -161,24 +162,30 @@ fun VehicleInfoScreen(
         }
         if (!extendedOnly && profile?.iotService != null) {
             item {
+                val service = profile.iotService
+                val validity = service.validity
                 AppSection(title = "车联网服务") {
                     AppListRow(
                         title = "智能网联服务",
                         summary = when {
-                            profile.iotService.isPermanentlyExpired ->
+                            service.isPermanentlyExpired ->
                                 "已超过 90 天未续费，系统已自动注销"
-                            profile.iotService.isExpired ->
+                            validity == VehicleIotServiceValidity.Expired ->
                                 "服务已到期，远程控车、定位与投屏导航暂不可用"
-                            else ->
+                            validity == VehicleIotServiceValidity.Active ->
                                 "到期后 90 天内可续费恢复"
+                            else -> null
                         },
-                        value = if (profile.iotService.isExpired) "已到期" else "正常",
+                        value = when (validity) {
+                            VehicleIotServiceValidity.Active -> "正常"
+                            VehicleIotServiceValidity.Expired -> "已到期"
+                            VehicleIotServiceValidity.Unknown -> "未知"
+                        },
                         showDivider = true,
                     )
                     AppListRow(
                         title = "到期时间",
-                        value = profile.iotService.cardExpireTime.ifBlank { "—" },
-                        summary = profile.iotService.expireDays?.let { "剩余 $it 天" },
+                        value = service.cardExpireTime.ifBlank { "—" },
                     )
                     if (onOpenIotRenewal != null) {
                         AppButton(
@@ -186,7 +193,7 @@ fun VehicleInfoScreen(
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             AppText(
-                                IotRenewalLinks.actionLabel(profile.iotService),
+                                IotRenewalLinks.actionLabel(service),
                                 style = AppDesign.typography.button,
                             )
                         }

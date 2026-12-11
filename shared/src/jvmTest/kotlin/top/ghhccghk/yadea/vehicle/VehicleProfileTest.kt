@@ -1,5 +1,6 @@
 package top.ghhccghk.yadea.vehicle
 
+import kotlin.time.Instant
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -27,6 +28,38 @@ class VehicleProfileTest {
         assertFalse(VehicleIotServiceInfo(expireDays = -90).isPermanentlyExpired)
         assertEquals("查看服务", IotRenewalLinks.actionLabel(VehicleIotServiceInfo(expireDays = -91)))
         assertEquals("立即续费", IotRenewalLinks.actionLabel(VehicleIotServiceInfo(expireDays = -10)))
+    }
+
+    @Test
+    fun iotValidityTreatsDateOnlyExpiryAsInclusiveAndChecksPastDateAgainstOldDayCount() {
+        val service = VehicleIotServiceInfo(expireDays = 1, cardExpireTime = "2026-12-11")
+
+        assertEquals(VehicleIotServiceValidity.Active, service.validityAt(Instant.parse("2026-12-11T15:59:59Z")))
+        assertEquals(VehicleIotServiceValidity.Expired, service.validityAt(Instant.parse("2026-12-11T16:00:00Z")))
+    }
+
+    @Test
+    fun iotValidityUsesExactExpiryTimeWhenAvailable() {
+        val before = Instant.parse("2026-12-11T04:59:59Z")
+        val boundary = Instant.parse("2026-12-11T05:00:00Z")
+        for (value in listOf("2026-12-11 13:00:00", "2026-12-11T05:00:00Z")) {
+            val service = VehicleIotServiceInfo(cardExpireTime = value)
+            assertEquals(VehicleIotServiceValidity.Active, service.validityAt(before))
+            assertEquals(VehicleIotServiceValidity.Expired, service.validityAt(boundary))
+        }
+    }
+
+    @Test
+    fun iotValidityKeepsMissingOrInvalidFieldsUnknownAndHonorsServerDayCount() {
+        val now = Instant.parse("2026-12-11T00:00:00Z")
+        val unknown = VehicleIotServiceInfo(cardExpireTime = "2026-02-30", cardStatus = 2)
+
+        assertEquals(VehicleIotServiceValidity.Unknown, unknown.validityAt(now))
+        assertEquals(VehicleIotServiceValidity.Active, unknown.copy(expireDays = 0).validityAt(now))
+        assertEquals(
+            VehicleIotServiceValidity.Expired,
+            VehicleIotServiceInfo(expireDays = -1, cardExpireTime = "2027-01-01").validityAt(now),
+        )
     }
 
     @Test

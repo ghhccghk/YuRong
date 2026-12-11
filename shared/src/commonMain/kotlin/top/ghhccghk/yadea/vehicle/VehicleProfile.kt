@@ -1,5 +1,8 @@
 package top.ghhccghk.yadea.vehicle
 
+import kotlin.time.Clock
+import kotlin.time.Duration.Companion.days
+import kotlin.time.Instant
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -70,6 +73,12 @@ data class VehicleProfile(
         get() = if (primaryUser == false) "D0" else "C8"
 }
 
+enum class VehicleIotServiceValidity {
+    Active,
+    Expired,
+    Unknown,
+}
+
 /**
  * IoT 车联网服务信息，对应 `VehicleInfoBean` / `VehicleManageDLineBean`。
  *
@@ -81,11 +90,35 @@ data class VehicleIotServiceInfo(
     val iccid: String = "",
     val cardStatus: Int? = null,
 ) {
+    private val expiryInstant = parseIotCardExpiry(cardExpireTime)
+
+    val validity: VehicleIotServiceValidity
+        get() = validityAt(Clock.System.now())
+
     val isExpired: Boolean
-        get() = expireDays != null && expireDays < 0
+        get() = validity == VehicleIotServiceValidity.Expired
 
     val isPermanentlyExpired: Boolean
         get() = expireDays != null && expireDays < -90
+
+    internal fun validityAt(now: Instant): VehicleIotServiceValidity = when {
+        expireDays != null && expireDays < 0 -> VehicleIotServiceValidity.Expired
+        expiryInstant != null && now >= expiryInstant -> VehicleIotServiceValidity.Expired
+        expiryInstant != null || expireDays != null -> VehicleIotServiceValidity.Active
+        else -> VehicleIotServiceValidity.Unknown
+    }
+}
+
+private fun parseIotCardExpiry(raw: String): Instant? {
+    val value = raw.trim()
+    if (value.isEmpty()) return null
+    // 日期无时分秒时含到期当天。无时区的值按中国服务日历解释。
+    return if (value.length == 10) {
+        Instant.parseOrNull("${value}T00:00:00+08:00")?.plus(1.days)
+    } else {
+        val dateTime = value.replace(' ', 'T')
+        Instant.parseOrNull(dateTime) ?: Instant.parseOrNull("$dateTime+08:00")
+    }
 }
 
 interface VehicleProfileSource {

@@ -54,6 +54,7 @@ class VehicleHomeStatusPolicyTest {
         )
 
         assertEquals(null, result.info)
+        assertEquals(null, result.origin)
         assertTrue(result.mayUseCloudFallback)
     }
 

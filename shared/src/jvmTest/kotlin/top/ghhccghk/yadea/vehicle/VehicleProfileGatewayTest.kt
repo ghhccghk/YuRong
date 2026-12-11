@@ -95,6 +95,28 @@ class VehicleProfileGatewayTest {
     }
 
     @Test
+    fun gatewayKeepsIotDateWithoutDayCountAndParsesQuotedDays() = runBlocking {
+        val body = """
+            {"data":[
+              {"vin":"V1","iotExpireDays":null,"iotCardExpireTime":"2026-12-11","iccid":"123","cardStatus":2},
+              {"vin":"V2","iotExpireDays":" -1 "},
+              {"vin":"V3","iotExpireDays":2.5}
+            ]}
+        """.trimIndent()
+        val gateway = YadeaVehicleProfileGateway(
+            transport = object : HttpTransport {
+                override suspend fun execute(request: HttpRequest) = HttpResponse(200, body)
+            },
+            tokenProvider = { "t" },
+        )
+
+        val profiles = gateway.loadAll()
+        assertEquals(VehicleIotServiceInfo(cardExpireTime = "2026-12-11", iccid = "123", cardStatus = 2), profiles[0].iotService)
+        assertEquals(VehicleIotServiceValidity.Expired, profiles[1].iotService?.validity)
+        assertEquals(null, profiles[2].iotService)
+    }
+
+    @Test
     fun gatewayParsesConfigIdsFromArrayAndDelimitedString() = runBlocking {
         val body = """
             {"data":[

@@ -80,6 +80,15 @@ class YadeaVehicleProfileGateway(
     }
 
     private fun parseProfile(objectText: String): VehicleProfile? {
+        val iotService = VehicleIotServiceInfo(
+            expireDays = intField(objectText, "iotExpireDays"),
+            cardExpireTime = stringField(objectText, "iotCardExpireTime").orEmpty().trim(),
+            iccid = stringField(objectText, "iccid").orEmpty(),
+            cardStatus = intField(objectText, "cardStatus"),
+        ).takeIf {
+            it.expireDays != null || it.cardExpireTime.isNotBlank() ||
+                it.iccid.isNotBlank() || it.cardStatus != null
+        }
         return VehicleProfile(
             vin = stringField(objectText, "vin").orEmpty(),
             bikeId = longField(objectText, "bikeId") ?: 0L,
@@ -99,14 +108,7 @@ class YadeaVehicleProfileGateway(
             bluetoothName = stringField(objectText, "bluetoothName").orEmpty(),
             bluetoothSn = stringField(objectText, "bluetoothSn").orEmpty(),
             remainingMileage = normalizeRangeText(stringField(objectText, "remMileage").orEmpty()),
-            iotService = intField(objectText, "iotExpireDays")?.let { days ->
-                VehicleIotServiceInfo(
-                    expireDays = days,
-                    cardExpireTime = stringField(objectText, "iotCardExpireTime").orEmpty(),
-                    iccid = stringField(objectText, "iccid").orEmpty(),
-                    cardStatus = intField(objectText, "cardStatus"),
-                )
-            },
+            iotService = iotService,
         )
     }
 
@@ -202,11 +204,8 @@ private fun stringField(json: String, key: String): String? {
     return unescapeJson(match.groupValues[1])
 }
 
-private fun intField(json: String, key: String): Int? {
-    val match = Regex("\"${Regex.escape(key)}\"\\s*:\\s*(-?\\d+)").find(json)
-        ?: return null
-    return match.groupValues[1].toIntOrNull()
-}
+private fun intField(json: String, key: String): Int? =
+    (JsonSupport.numberText(json, key) ?: stringField(json, key))?.trim()?.toIntOrNull()
 
 private fun configIdList(json: String, key: String): List<String> {
     val keyPattern = Regex.escape(key)

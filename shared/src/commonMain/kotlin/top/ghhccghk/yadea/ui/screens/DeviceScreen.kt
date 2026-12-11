@@ -89,12 +89,13 @@ internal fun VehicleHubScreen(
     Column(modifier = modifier.fillMaxSize().padding(contentPadding)) {
         Box(modifier = Modifier.weight(1f)) {
             val pagePadding = appPagePadding(PaddingValues())
+            val iotServiceExpired = profile?.iotService?.isExpired == true
             val cloudControlAvailable = profile?.vin?.isNotBlank() == true &&
                 vehicleCloudStatus?.onlineState == true &&
-                profile.iotService?.isExpired != true
+                !iotServiceExpired
             val cloudControlUnavailableReason = when {
                 profile?.vin.isNullOrBlank() -> "尚未获取到云端车辆资料"
-                profile.iotService?.isExpired == true -> "车联网服务已到期"
+                iotServiceExpired -> "车联网服务已到期"
                 vehicleCloudStatus?.onlineState == true -> ""
                 else -> "车辆车联网当前离线或状态未知"
             }
@@ -102,7 +103,7 @@ internal fun VehicleHubScreen(
                 observation = observation,
                 selectedVin = profile?.vin.orEmpty(),
                 connected = connected,
-                iotServiceExpired = profile?.iotService?.isExpired == true,
+                iotServiceExpired = iotServiceExpired,
             )
             val homeCloudStatus = vehicleCloudStatus.takeIf { homeStatus.mayUseCloudFallback }
             val powerToggleState = VehiclePowerStateResolver.resolve(

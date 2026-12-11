@@ -17,6 +17,7 @@ import androidx.compose.ui.Modifier
 import top.ghhccghk.yadea.auth.AuthUser
 import top.ghhccghk.yadea.vehicle.VehicleBindRequest
 import top.ghhccghk.yadea.vehicle.VehicleBindingController
+import top.ghhccghk.yadea.vehicle.VehicleIotServiceValidity
 import top.ghhccghk.yadea.vehicle.VehicleProfile
 
 /** 云端绑定车辆列表；点击即可切换当前车辆。 */
@@ -273,10 +274,10 @@ fun GarageScreen(
             AppListRow(title = "VIN", value = selected.vin.ifBlank { "—" }, showDivider = true)
             AppListRow(
                 title = "车联网服务",
-                value = when {
-                    selected.iotService == null -> "未知"
-                    selected.iotService.isExpired -> "已到期"
-                    else -> "正常"
+                value = when (selected.iotService?.validity) {
+                    VehicleIotServiceValidity.Active -> "正常"
+                    VehicleIotServiceValidity.Expired -> "已到期"
+                    VehicleIotServiceValidity.Unknown, null -> "未知"
                 },
                 summary = selected.iotService?.cardExpireTime
                     ?.takeIf { it.isNotBlank() }
