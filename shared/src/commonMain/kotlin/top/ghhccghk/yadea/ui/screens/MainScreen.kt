@@ -75,6 +75,7 @@ import top.ghhccghk.yadea.vehicle.VehicleControlController
 import top.ghhccghk.yadea.vehicle.VehicleControlSink
 import top.ghhccghk.yadea.vehicle.VehicleCloudControlSink
 import top.ghhccghk.yadea.vehicle.VehicleStatusSource
+import top.ghhccghk.yadea.vehicle.VehicleStatusObservation
 import top.ghhccghk.yadea.vehicle.EmergencyContactController
 import top.ghhccghk.yadea.vehicle.hasCompleteSosContactInfo
 import top.ghhccghk.yadea.vehicle.VehiclePasswordController
@@ -489,6 +490,7 @@ fun MainScreen(
             onBack = { routeStack = popMainRoute(routeStack) },
             appVersion = appVersion,
             vehicleStatus = vehicleStatus,
+            vehicleObservation = vehicleObservation,
             vehicleConnected = vehicleConnected,
             vehicleProfile = vehicleProfile,
             vehicleCloudTheme = effectiveVehicleCloudTheme,
@@ -570,6 +572,7 @@ private fun MainScreenContent(
     onBack: () -> Unit,
     appVersion: String?,
     vehicleStatus: TtpInfo?,
+    vehicleObservation: VehicleStatusObservation?,
     vehicleConnected: Boolean,
     vehicleProfile: VehicleProfile?,
     vehicleCloudTheme: VehicleCloudTheme?,
@@ -696,6 +699,7 @@ private fun MainScreenContent(
             onAppearanceChange = onAppearanceChange,
             systemAccentColor = systemAccentColor,
             vehicleStatus = vehicleStatus,
+            vehicleObservation = vehicleObservation,
             vehicleConnected = vehicleConnected &&
                 bleState == BleConnectionState.Connected,
             vehicleProfile = vehicleProfile,
@@ -813,6 +817,7 @@ private fun MainDestinationContent(
     onAppearanceChange: (AppAppearance) -> Unit,
     systemAccentColor: androidx.compose.ui.graphics.Color? = null,
     vehicleStatus: TtpInfo?,
+    vehicleObservation: VehicleStatusObservation?,
     vehicleConnected: Boolean,
     vehicleProfile: VehicleProfile?,
     vehicleCloudTheme: VehicleCloudTheme?,
@@ -871,6 +876,7 @@ private fun MainDestinationContent(
                 section = route.vehicleSection,
                 onSectionChange = { onNavigate(it.toMainRoute()) },
                 status = vehicleStatus,
+                observation = vehicleObservation,
                 connected = vehicleConnected,
                 profile = vehicleProfile,
                 cloudTheme = vehicleCloudTheme,
@@ -947,20 +953,28 @@ private fun MoreMenuScreen(
         item { AppPageHeader(title = "更多", subtitle = "车辆管理与应用功能") }
         item {
             AppSection(title = "车辆管理") {
-                vehiclePages.forEachIndexed { index, route ->
-                    AppListRow(
+                vehiclePages.forEach { route ->
+                    AppActionPreference(
                         title = route.title,
-                        value = "›",
-                        showDivider = index < vehiclePages.lastIndex,
                         onClick = { onSelect(route) },
+                        contentPadding = PaddingValues(
+                            horizontal = dimensions.itemHorizontalPadding,
+                            vertical = dimensions.itemVerticalPadding,
+                        ),
                     )
                 }
             }
         }
         item {
             AppSection(title = "应用") {
-                AppActionPreference(title = MainRoute.AppSettings.title, onClick = { onSelect(MainRoute.AppSettings) })
-                AppActionPreference(title = MainRoute.About.title, onClick = { onSelect(MainRoute.About) })
+                AppActionPreference(
+                    title = MainRoute.AppSettings.title,
+                    onClick = { onSelect(MainRoute.AppSettings) },
+                )
+                AppActionPreference(
+                    title = MainRoute.About.title,
+                    onClick = { onSelect(MainRoute.About) },
+                )
             }
         }
     }

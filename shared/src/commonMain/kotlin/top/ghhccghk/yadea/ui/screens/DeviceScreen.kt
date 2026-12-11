@@ -26,6 +26,8 @@ import top.ghhccghk.yadea.vehicle.VehicleFaultController
 import top.ghhccghk.yadea.vehicle.LostModeController
 import top.ghhccghk.yadea.vehicle.EmergencyContactController
 import top.ghhccghk.yadea.vehicle.VehiclePasswordController
+import top.ghhccghk.yadea.vehicle.VehicleStatusObservation
+import top.ghhccghk.yadea.vehicle.VehicleHomeStatusPolicy
 
 /** 车辆页的子功能。 */
 internal enum class VehicleSection(val label: String) {
@@ -50,6 +52,7 @@ internal fun VehicleHubScreen(
     section: VehicleSection,
     onSectionChange: (VehicleSection) -> Unit,
     status: TtpInfo?,
+    observation: VehicleStatusObservation? = null,
     connected: Boolean,
     profile: VehicleProfile?,
     cloudTheme: VehicleCloudTheme? = null,
@@ -95,15 +98,23 @@ internal fun VehicleHubScreen(
                 vehicleCloudStatus?.onlineState == true -> ""
                 else -> "车辆车联网当前离线或状态未知"
             }
+            val homeStatus = VehicleHomeStatusPolicy.resolve(
+                observation = observation,
+                selectedVin = profile?.vin.orEmpty(),
+                connected = connected,
+                iotServiceExpired = profile?.iotService?.isExpired == true,
+            )
+            val homeCloudStatus = vehicleCloudStatus.takeIf { homeStatus.mayUseCloudFallback }
             val powerToggleState = VehiclePowerStateResolver.resolve(
-                status = status,
-                cloudPowerState = vehicleCloudStatus?.powerState,
-                cloudLockStatus = vehicleCloudStatus?.lockStatus,
-                preferCloud = !connected,
+                status = if (section == VehicleSection.Info) homeStatus.info else status,
+                cloudPowerState = homeCloudStatus?.powerState,
+                cloudLockStatus = homeCloudStatus?.lockStatus,
+                preferCloud = !connected && homeStatus.origin != top.ghhccghk.yadea.vehicle.VehicleStatusOrigin.CACHED_TTP,
             )
             when (section) {
                 VehicleSection.Info -> VehicleDashboardScreen(
-                    status = status,
+                    status = homeStatus.info,
+                    statusOrigin = homeStatus.origin,
                     connected = connected,
                     profile = profile,
                     cloudTheme = cloudTheme,
@@ -115,7 +126,7 @@ internal fun VehicleHubScreen(
                     cloudUnavailableReason = cloudControlUnavailableReason,
                     powerOn = powerToggleState.powerOn,
                     keyOn = powerToggleState.keyOn,
-                    cloudStatus = vehicleCloudStatus,
+                    cloudStatus = homeCloudStatus,
                     onRefreshCloudStatus = {
                         profile?.vin?.takeIf { it.isNotBlank() }
                             ?.let { onRefreshVehicleCloudStatus?.invoke(it) }

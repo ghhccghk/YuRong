@@ -32,6 +32,7 @@ import top.ghhccghk.yadea.vehicle.VehicleCloudStatus
 import top.ghhccghk.yadea.vehicle.VehicleControlCommand
 import top.ghhccghk.yadea.vehicle.VehicleControlController
 import top.ghhccghk.yadea.vehicle.VehicleInfoFormatter
+import top.ghhccghk.yadea.vehicle.VehicleStatusOrigin
 import top.ghhccghk.yadea.vehicle.VehicleLockStateResolver
 import top.ghhccghk.yadea.vehicle.VehicleProfile
 import top.yukonga.miuix.kmp.icon.MiuixIcons
@@ -83,6 +84,7 @@ private val VehicleSeatIcon = ImageVector.Builder(
 @Composable
 internal fun VehicleDashboardScreen(
     status: TtpInfo?,
+    statusOrigin: VehicleStatusOrigin? = null,
     connected: Boolean,
     profile: VehicleProfile?,
     cloudTheme: VehicleCloudTheme?,
@@ -109,9 +111,13 @@ internal fun VehicleDashboardScreen(
         },
     )
     val rangeLabel = cloudStatus?.remainingMileage
-        ?.takeIf { !connected && it.isNotBlank() }
+        ?.takeIf { it.isNotBlank() && (!connected || model.rangeLabel == "—") }
         ?.let { if (it.toFloatOrNull() != null) "$it km" else it }
         ?: model.rangeLabel
+    val currentOdoLabel = cloudStatus?.currentOdoValue
+        ?.takeIf { !connected || model.odoLabel == "—" }
+        ?.let { "${formatOneDecimal(it)} km" }
+        ?: model.odoLabel
     val batteryLabel = VehicleInfoFormatter.preferredBatteryLabel(
         bluetoothLabel = model.batteryLabel,
         cloudSoc = cloudStatus?.soc,
@@ -145,8 +151,10 @@ internal fun VehicleDashboardScreen(
     ) {
         item {
             AppPageHeader(
-                title = "车辆控制",
-                subtitle = if (connected) "车辆状态与常用操作" else "连接车辆后查看实时状态并执行控制",
+                title = "车辆",
+                subtitle = profile?.bikeNickName?.ifBlank { profile.modelName }
+                    ?.takeIf { it.isNotBlank() }
+                    ?: if (connected) "车辆状态与常用操作" else "连接车辆查看实时状态并执行控制",
             )
         }
         item {
@@ -159,6 +167,21 @@ internal fun VehicleDashboardScreen(
                 rangeLabel = rangeLabel,
                 batteryLabel = batteryLabel,
             )
+        }
+        item {
+            if (statusOrigin == VehicleStatusOrigin.CACHED_TTP) {
+                AppTip(
+                    kind = AppTipKind.Info,
+                    title = "使用本地缓存",
+                    message = "车联网服务已到期，以下为本机保存的最近一次蓝牙车辆状态。",
+                )
+            } else if (!connected && cloudStatus != null) {
+                AppTip(
+                    kind = AppTipKind.Info,
+                    title = "显示云端最近状态",
+                    message = "车辆蓝牙未连接，主页状态来自车联网最近一次上报。",
+                )
+            }
         }
         item {
             AppSection(title = "车控操作") {
@@ -248,10 +271,8 @@ internal fun VehicleDashboardScreen(
                 )
                 AppListRow("骑行状态", value = model.rideLabel, showDivider = true)
                 AppListRow("速度档位", value = model.gearLabel)
-                if (!connected && cloudStatus != null) {
-                    cloudStatus.currentOdoValue?.let { odo ->
-                        AppListRow("当前里程", value = "${formatOneDecimal(odo)} km", showDivider = true)
-                    }
+                if (currentOdoLabel != "—") {
+                    AppListRow("当前里程", value = currentOdoLabel, showDivider = true)
                 }
                 AppOutlinedButton(onClick = onOpenDetails, modifier = Modifier.fillMaxWidth()) {
                     AppText("车辆扩展信息")

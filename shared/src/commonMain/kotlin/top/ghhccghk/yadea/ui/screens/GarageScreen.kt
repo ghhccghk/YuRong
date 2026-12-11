@@ -46,7 +46,8 @@ fun GarageScreen(
     }
     var mainAccountUnbind by remember { mutableStateOf(true) }
     var confirmUnbind by remember { mutableStateOf(false) }
-    val selectedProfile = profiles.firstOrNull { it.vin == selectedVin } ?: profiles.firstOrNull()
+    var detailVin by remember { mutableStateOf("") }
+    val detailProfile = profiles.firstOrNull { it.vin == detailVin }
     LazyColumn(
         modifier = modifier.fillMaxSize(),
         contentPadding = contentPadding,
@@ -221,9 +222,12 @@ fun GarageScreen(
                                 profile.modelNo.takeIf { it.isNotBlank() },
                                 if (profile.isLinkedModel) "联动款" else null,
                             ).joinToString(" · "),
-                            value = if (profile.vin == selectedVin) "当前车辆" else "切换",
+                            value = if (profile.vin == selectedVin) "当前车辆" else "查看",
                             showDivider = index != profiles.lastIndex,
-                            onClick = { onSelectVehicle(profile.vin) },
+                            onClick = {
+                                detailVin = profile.vin
+                                onSelectVehicle(profile.vin)
+                            },
                         )
                     }
                 }
@@ -232,42 +236,66 @@ fun GarageScreen(
             item {
                 AppSection(title = "当前车辆") {
                     AppListRow(
-                        title = "车型",
-                        value = selected.modelName.ifBlank { selected.modelNo.ifBlank { "—" } },
-                        showDivider = true,
-                    )
-                    AppListRow(
-                        title = "VIN",
-                        value = selected.vin.ifBlank { "—" },
-                        showDivider = true,
-                    )
-                    AppListRow(
-                        title = "车联网服务",
-                        value = when {
-                            selected.iotService == null -> "—"
-                            selected.iotService.isExpired -> "已到期"
-                            else -> "正常"
+                        title = selected.bikeNickName.ifBlank {
+                            selected.modelName.ifBlank { "当前车辆资料" }
                         },
-                        summary = selected.iotService?.cardExpireTime
-                            ?.takeIf { it.isNotBlank() }
-                            ?.let { "到期时间 $it" },
+                        summary = listOfNotNull(
+                            selected.modelNo.takeIf { it.isNotBlank() },
+                            selected.vin.takeIf { it.isNotBlank() }?.let { "VIN $it" },
+                        ).joinToString(" · "),
+                        value = "详情",
+                        onClick = { detailVin = selected.vin },
+                        showDivider = bindingController != null && selected.bikeId > 0L,
                     )
-                    AppSwitchPreference(
-                        checked = mainAccountUnbind,
-                        onCheckedChange = { mainAccountUnbind = it },
-                        title = "按主账号解绑",
-                        summary = "子账号解绑请关闭；解绑后车辆会从当前账号车库移除",
-                        enabled = bindingState?.busy != true,
-                    )
-                    if (bindingController != null && selected.bikeId > 0L) {
-                        AppButton(
-                            onClick = { confirmUnbind = true },
-                            enabled = bindingState?.busy != true,
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            AppText("解绑当前车辆")
-                        }
-                    }
+                }
+            }
+        }
+    }
+
+    AppBottomSheet(
+        show = detailVin.isNotBlank() && detailProfile != null,
+        title = "车辆详情",
+        onDismissRequest = { detailVin = "" },
+    ) {
+        detailProfile?.let { selected ->
+            AppText(
+                text = selected.bikeNickName.ifBlank {
+                    selected.modelName.ifBlank { "未命名车辆" }
+                },
+                style = AppDesign.typography.sectionTitle,
+                color = AppDesign.colors.onSurface,
+            )
+            AppListRow(
+                title = "车型",
+                value = selected.modelName.ifBlank { selected.modelNo.ifBlank { "—" } },
+                showDivider = true,
+            )
+            AppListRow(title = "VIN", value = selected.vin.ifBlank { "—" }, showDivider = true)
+            AppListRow(
+                title = "车联网服务",
+                value = when {
+                    selected.iotService == null -> "未知"
+                    selected.iotService.isExpired -> "已到期"
+                    else -> "正常"
+                },
+                summary = selected.iotService?.cardExpireTime
+                    ?.takeIf { it.isNotBlank() }
+                    ?.let { "到期时间 $it" },
+            )
+            if (bindingController != null && selected.bikeId > 0L) {
+                AppSwitchPreference(
+                    checked = mainAccountUnbind,
+                    onCheckedChange = { mainAccountUnbind = it },
+                    title = "按主账号解绑",
+                    summary = "子账号解绑请关闭；解绑后车辆会从当前账号车库移除",
+                    enabled = bindingState?.busy != true,
+                )
+                AppButton(
+                    onClick = { confirmUnbind = true },
+                    enabled = bindingState?.busy != true,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    AppText("解绑当前车辆")
                 }
             }
         }
@@ -280,7 +308,7 @@ fun GarageScreen(
         confirmText = "确认解绑",
         onConfirm = {
             confirmUnbind = false
-            selectedProfile?.let { profile ->
+            detailProfile?.let { profile ->
                 bindingController?.unbind(profile.bikeId, mainAccountUnbind)
             }
         },

@@ -63,6 +63,7 @@ fun VehicleDiagnosticsScreen(
     val lowBatteryRows = VehicleDiagnosticsFormatter.lowBatteryRows(status, cloudStatus)
     val locationRows = VehicleDiagnosticsFormatter.locationRows(status, cloudStatus)
     val hasFault = faultCodes.isNotEmpty() || faultState.report?.hasFaults == true
+    val diagnosticsAvailable = status != null || faultState.report != null || cloudStatus != null
 
     Box(modifier = modifier.fillMaxSize()) {
         LazyColumn(
@@ -78,12 +79,20 @@ fun VehicleDiagnosticsScreen(
         }
         item {
             AppTip(
-                kind = if (hasFault) AppTipKind.Warning else AppTipKind.Info,
-                title = if (hasFault) "检测到需要关注的项目" else "诊断数据说明",
-                message = if (hasFault) {
-                    "存在故障码或云端故障等级。请先停止骑行并核对故障详情，严重故障请联系售后。"
-                } else {
-                    "页面只展示车辆实际上报或云端返回的数据；没有数据的项目显示为“—”，不会填充演示值。"
+                kind = when {
+                    hasFault -> AppTipKind.Warning
+                    diagnosticsAvailable -> AppTipKind.Info
+                    else -> AppTipKind.Warning
+                },
+                title = when {
+                    hasFault -> "检测到需要关注的项目"
+                    diagnosticsAvailable -> "暂未发现异常"
+                    else -> "诊断数据尚未就绪"
+                },
+                message = when {
+                    hasFault -> "存在故障码或云端故障等级。请核对故障详情，严重故障请联系售后。"
+                    diagnosticsAvailable -> "当前已返回的诊断数据未发现异常。缺失项目会标记为未知。"
+                    else -> "连接车辆蓝牙或刷新云端状态后，诊断结果会显示在这里。"
                 },
             )
         }
