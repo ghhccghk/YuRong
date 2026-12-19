@@ -11,6 +11,14 @@ import top.ghhccghk.yadea.network.NetworkLog
 import top.ghhccghk.yadea.vehicle.VehicleProfile
 import top.ghhccghk.yadea.ble.BleAdapter
 
+internal fun otaTaskListBody(profile: VehicleProfile, izSkip: Boolean): String = otaJson(
+    "_gateway" to "True",
+    "experimental" to profile.experimental,
+    "izSkip" to izSkip,
+    "modelNo" to profile.modelNo,
+    "vin" to profile.vin,
+).text
+
 /**
  * OTA 网络层。
  *
@@ -76,6 +84,8 @@ class YadeaOtaGateway(
                     version = version,
                     releaseNotes = stringField(versionObject, "upgradeContent").orEmpty(),
                     downloadUrl = stringField(versionObject, "url").orEmpty(),
+                    downloadHash = stringField(versionObject, "downloadHash"),
+                    fromLatestVersion = true,
                     method = OtaMethod.Wifi,
                     firmwareType = firmwareType,
                     typeName = firmwareTypeLabel(firmwareType),
@@ -87,20 +97,24 @@ class YadeaOtaGateway(
     }
 
     private suspend fun loadTaskPackages(profile: VehicleProfile): List<OtaPackage> {
-        val json = sortedJson(
-            mapOf(
-                "_gateway" to "True",
-                "experimental" to profile.experimental,
-                "izSkip" to true,
-                "modelNo" to profile.modelNo,
-                "vin" to profile.vin,
-            ),
-        )
-        val plain = post("upgradeTask/queryTaskList/V4", json) ?: return emptyList()
-        val dataObjects = JsonSupport.arrayObjects(plain, "data")
-            .ifEmpty { listOfNotNull(JsonSupport.objectField(plain, "data")) }
-        if (dataObjects.isEmpty()) return emptyList()
-        val taskObjects = dataObjects.flatMap { JsonSupport.arrayObjects(it, "taskList") }
+        return loadTasks(profile, izSkip = true)?.packages.orEmpty()
+    }
+
+    override suspend fun queryPrecheckTasks(vin: String): OtaPrecheckTaskResult? {
+        val profile = profileProvider()?.takeIf { it.vin == vin } ?: return null
+        return loadTasks(profile, izSkip = false)
+    }
+
+    private suspend fun loadTasks(profile: VehicleProfile, izSkip: Boolean): OtaPrecheckTaskResult? {
+        val plain = post("upgradeTask/queryTaskList/V4", otaTaskListBody(profile, izSkip)) ?: return null
+        val dataArray = JsonSupport.topLevelArray(plain, "data")
+        val dataObjects = dataArray?.filter { it.startsWith('{') }
+            ?: listOfNotNull(JsonSupport.topLevelObject(plain, "data"))
+        if (dataArray?.isEmpty() == true) return OtaPrecheckTaskResult(false, emptyList())
+        if (dataObjects.isEmpty()) return null
+        val taskObjects = dataObjects.flatMap {
+            JsonSupport.topLevelArray(it, "taskList").orEmpty().filter { value -> value.startsWith('{') }
+        }
         val taskContainer = dataObjects.first()
         val dataStatus = stringField(taskContainer, "status").orEmpty()
         val confirmUpgradeType = intField(taskContainer, "confirmUpgradeType")
@@ -113,13 +127,14 @@ class YadeaOtaGateway(
             confirmUpgradeType == 2 -> OtaMethod.Wifi
             else -> OtaMethod.Ble
         }
-        return taskObjects.flatMap { task ->
+        val packages = taskObjects.flatMap { task ->
             val taskName = stringField(task, "taskName").orEmpty()
             val taskStatus = stringField(task, "status").orEmpty().ifBlank { dataStatus }
             val taskNotes = stringField(task, "upgradeContent").orEmpty()
             val taskId = textOrNumber(task, "taskId").orEmpty()
             val behaviorId = textOrNumber(task, "behaviorId").orEmpty()
-            val firmwareObjects = JsonSupport.arrayObjects(task, "firmwareInfoList")
+            val firmwareObjects = JsonSupport.topLevelArray(task, "firmwareInfoList").orEmpty()
+                .filter { it.startsWith('{') }
             firmwareObjects.mapNotNull { firmware ->
                 val version = textOrNumber(firmware, "firmwareVersion") ?: return@mapNotNull null
                 // 实际任务可能只带 `channelList`，缺 `channel` 时不能直接判成蓝牙。
@@ -133,6 +148,7 @@ class YadeaOtaGateway(
                         .orEmpty()
                         .ifBlank { taskNotes },
                     downloadUrl = stringField(firmware, "downloadUrl").orEmpty(),
+                    downloadHash = stringField(firmware, "downloadHash"),
                     method = if (channel.isBlank()) {
                         fallbackMethod
                     } else {
@@ -159,7 +175,26 @@ class YadeaOtaGateway(
                 )
             }
         }
+        val hasTask = taskObjects.isNotEmpty() || dataObjects.any { data ->
+            val value = JsonSupport.topLevelScalarText(data, "hasTask")
+            value == "1" || value.equals("true", ignoreCase = true)
+        }
+        return OtaPrecheckTaskResult(hasTask, packages, parseInstalledFirmware(dataObjects, profile.vin))
     }
+
+    override suspend fun uploadPrecheck(snapshot: OtaPrecheckSnapshot): OtaPrecheckUploadResult {
+        val profile = profileProvider()
+        if (profile?.vin != snapshot.vin || profile.modelNo != snapshot.modelNo) return OtaPrecheckUploadResult.Failed
+        val body = snapshot.uploadBody() ?: return OtaPrecheckUploadResult.Skipped
+        val reply = post("vehicle/bikeFirmwareUpload", body) ?: return OtaPrecheckUploadResult.Failed
+        val code = JsonSupport.topLevelScalarText(reply, "code")
+        val success = JsonSupport.topLevelScalarText(reply, "success")
+        val accepted = if (code == null) success == "true" else code == "000000" && success != "false"
+        return if (accepted) OtaPrecheckUploadResult.Accepted else OtaPrecheckUploadResult.Failed
+    }
+
+    override suspend fun downloadForArchive(packageInfo: OtaPackage): ByteArray? =
+        downloader.download(packageInfo.downloadUrl)
 
     /**
      * 查询 OTA 任务列表。
@@ -168,16 +203,7 @@ class YadeaOtaGateway(
      */
     suspend fun queryTaskList(): String? {
         val profile = profileProvider() ?: return null
-        val json = sortedJson(
-            mapOf(
-                "_gateway" to "True",
-                "experimental" to profile.experimental,
-                "izSkip" to true,
-                "modelNo" to profile.modelNo,
-                "vin" to profile.vin,
-            ),
-        )
-        return post("upgradeTask/queryTaskList/V4", json)
+        return post("upgradeTask/queryTaskList/V4", otaTaskListBody(profile, izSkip = true))
     }
 
     override suspend fun confirmIotUpgrade(packageInfo: OtaPackage): Boolean =
@@ -251,6 +277,10 @@ class YadeaOtaGateway(
                 statusCode = intField(item, "statusCode"),
                 channelList = intList(item, "channelList"),
                 firmwareCode = textOrNumber(item, "firmwareCode").orEmpty(),
+                firmwareModuleCode = textOrNumber(item, "firmwareModuleCode").orEmpty(),
+                moduleCode = textOrNumber(item, "moduleCode").orEmpty(),
+                firmwareAddress = textOrNumber(item, "firmwareAddress").orEmpty(),
+                supplierCode = textOrNumber(item, "supplierCode").orEmpty(),
             )
         }
         if (versions.isNotEmpty()) return versions
@@ -264,19 +294,21 @@ class YadeaOtaGateway(
     private suspend fun loadFirmwareVersionsFromTaskList(
         profile: VehicleProfile,
     ): List<OtaFirmwareVersion> {
-        val json = sortedJson(
-            mapOf(
-                "_gateway" to "True",
-                "experimental" to profile.experimental,
-                "izSkip" to true,
-                "modelNo" to profile.modelNo,
-                "vin" to profile.vin,
-            ),
-        )
+        val json = otaTaskListBody(profile, izSkip = true)
         val plain = post("upgradeTask/queryTaskList/V4", json) ?: return emptyList()
-        val data = JsonSupport.objectField(plain, "data") ?: return emptyList()
-        return JsonSupport.arrayObjects(data, "firmwareList").mapNotNull { item ->
-            val version = textOrNumber(item, "firmwareVersion") ?: return@mapNotNull null
+        val data = JsonSupport.topLevelArray(plain, "data")
+            ?: listOfNotNull(JsonSupport.topLevelObject(plain, "data"))
+        return parseInstalledFirmware(data, profile.vin)
+    }
+
+    private fun parseInstalledFirmware(data: List<String>, vin: String): List<OtaFirmwareVersion> =
+        data.flatMap { JsonSupport.topLevelArray(it, "firmwareList").orEmpty() }.mapNotNull { item ->
+            val itemVin = JsonSupport.topLevelScalarText(item, "vin")
+            if (!itemVin.isNullOrBlank() && itemVin != vin) return@mapNotNull null
+            val version = textOrNumber(item, "firmwareVersion").orEmpty()
+            val firmwareCode = textOrNumber(item, "firmwareCode").orEmpty()
+            val supplierCode = textOrNumber(item, "supplierCode").orEmpty()
+            if (version.isBlank() && firmwareCode.isBlank() && supplierCode.isBlank()) return@mapNotNull null
             OtaFirmwareVersion(
                 firmwareType = intField(item, "firmwareType") ?: 0,
                 typeName = stringField(item, "typeName").orEmpty(),
@@ -288,11 +320,14 @@ class YadeaOtaGateway(
                 statusCode = intField(item, "firmwareStatus"),
                 channelList = intList(item, "channelList")
                     .ifEmpty { intField(item, "channel")?.let(::listOf).orEmpty() },
-                firmwareCode = textOrNumber(item, "firmwareCode").orEmpty(),
+                firmwareCode = firmwareCode,
                 installedOnly = true,
+                firmwareModuleCode = textOrNumber(item, "firmwareModuleCode").orEmpty(),
+                moduleCode = textOrNumber(item, "moduleCode").orEmpty(),
+                firmwareAddress = textOrNumber(item, "firmwareAddress").orEmpty(),
+                supplierCode = supplierCode,
             )
         }
-    }
 
     override suspend fun queryCloudUpgradeStatus(): OtaCloudUpgradeStatus? {
         val profile = profileProvider() ?: return null

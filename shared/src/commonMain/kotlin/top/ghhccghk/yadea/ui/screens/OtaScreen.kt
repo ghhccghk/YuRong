@@ -1,5 +1,7 @@
 package top.ghhccghk.yadea.ui
 
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -7,6 +9,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.background
 import androidx.compose.foundation.lazy.LazyColumn
@@ -23,10 +26,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.unit.dp
 import top.ghhccghk.yadea.ota.OtaController
+import top.ghhccghk.yadea.ota.OtaComponent
 import top.ghhccghk.yadea.ota.OtaMethod
 import top.ghhccghk.yadea.ota.OtaStage
 import top.ghhccghk.yadea.ota.OtaState
+import top.ghhccghk.yadea.ota.hasDownloadUrl
+import top.ghhccghk.yadea.ota.matchCloudFirmware
 
 /** OTA 升级页。通道未注入时只展示当前版本与空态。 */
 @Composable
@@ -38,7 +45,9 @@ fun OtaScreen(
     val state by controller.state.collectAsState()
     val dimensions = AppDesign.dimensions
     var showRiskConfirm by remember { mutableStateOf(false) }
+    var showManualUpload by remember(controller) { mutableStateOf(false) }
     LaunchedEffect(controller) {
+        showRiskConfirm = false
         controller.loadRecords()
         controller.refreshCloudState()
     }
@@ -53,6 +62,13 @@ fun OtaScreen(
         }
         item {
             OtaFirmwareCard(state)
+        }
+        if (controller.hasPrecheck || controller.hasArchive) {
+            item {
+                OtaPrecheckCard(controller, state) {
+                    showManualUpload = true
+                }
+            }
         }
         item {
             Row(
@@ -99,6 +115,7 @@ fun OtaScreen(
                         options = OtaMethod.entries.map { it.shortLabel },
                         selectedIndex = OtaMethod.entries.indexOf(state.selectedMethod),
                         onSelected = { controller.selectMethod(OtaMethod.entries[it]) },
+                        enabled = { !state.otaActionRunning },
                         modifier = Modifier.fillMaxWidth(),
                     )
                     AppText(
@@ -210,6 +227,7 @@ fun OtaScreen(
                                 pkg.channelLabel.takeIf { it.isNotBlank() },
                                 pkg.releaseNotes.takeIf { it.isNotBlank() },
                                 pkg.status.takeIf { it.isNotBlank() },
+                                "缺少下载地址".takeUnless { pkg.hasDownloadUrl },
                             ).joinToString(" · "),
                             value = buildString {
                                 append(pkg.version)
@@ -359,6 +377,163 @@ fun OtaScreen(
             controller.install()
         },
     )
+    if (showManualUpload) {
+        OtaManualUploadSheet(controller, state) { showManualUpload = false }
+    }
+}
+
+@Composable
+private fun OtaManualUploadSheet(
+    controller: OtaController,
+    state: OtaState,
+    onDismiss: () -> Unit,
+) {
+    val snapshot = state.precheckSnapshot
+    val readings = snapshot?.readings.orEmpty()
+        .filter { it.canUploadVersion(snapshot?.usesStaticInfo == true) }
+        .distinctBy { it.component }
+    var selectedIndex by remember(snapshot) { mutableStateOf(0) }
+    var drafts by remember(snapshot) { mutableStateOf(emptyMap<OtaComponent, String>()) }
+    val reading = readings.getOrNull(selectedIndex)
+    val cloudFirmware = state.cloudFirmwareForPrefill.filter {
+        it.firmwareCode.isNotBlank() || it.supplierCode.isNotBlank()
+    }.distinct()
+
+    AppBottomSheet(show = true, title = "手动上报", onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier.fillMaxWidth().heightIn(max = 420.dp).verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(AppDesign.dimensions.compactSpacing),
+        ) {
+            if (reading == null) {
+                AppText("请先运行蓝牙预检，读取可上报部件的标识。", style = AppDesign.typography.summary)
+            } else {
+                val component = reading.component
+                val cloud = reading.matchCloudFirmware(cloudFirmware)
+                val cloudVersion = cloud?.currentVersion?.takeIf(String::isNotBlank)
+                val version = drafts[component] ?: state.versionOverrides[component]
+                    ?: reading.version?.takeIf(String::isNotBlank) ?: cloudVersion.orEmpty()
+                val codeLabel = if (component == OtaComponent.Bluetooth) "供应商编号" else "固件编号"
+                AppText("提交后，填写的版本号将上报至云端。", style = AppDesign.typography.summary)
+                AppSegmentedControl(
+                    options = readings.map { it.component.label },
+                    selectedIndex = selectedIndex,
+                    onSelected = {
+                        selectedIndex = it
+                        controller.clearManualUploadStatus()
+                    },
+                    enabled = { !state.otaActionRunning },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                AppText("$codeLabel ${reading.firmwareCode.orEmpty()}", style = AppDesign.typography.summary)
+                AppText("BLE 实测版本 ${reading.version ?: "未读取"}", style = AppDesign.typography.summary)
+                cloudVersion?.let { AppText("云端记录版本 $it", style = AppDesign.typography.summary) }
+                AppTextField(
+                    value = version,
+                    onValueChange = {
+                        drafts = drafts + (component to it)
+                        controller.editComponentVersion(component, it)
+                        controller.clearManualUploadStatus()
+                    },
+                    enabled = !state.otaActionRunning,
+                    label = "上报版本号",
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                AppButton(
+                    onClick = { controller.uploadManualVersion(component, version) },
+                    enabled = state.canCheck && version.isNotBlank(),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    AppText(if (state.manualUploadRunning) "正在上报…" else "上报到云端", style = AppDesign.typography.button)
+                }
+            }
+            state.manualUploadStatus?.let { AppText(it, style = AppDesign.typography.summary) }
+            if (cloudFirmware.isNotEmpty()) {
+                AppText("云端固件标识", style = AppDesign.typography.itemTitle)
+                cloudFirmware.forEach { firmware ->
+                    val identifiers = listOfNotNull(
+                        firmware.firmwareCode.takeIf(String::isNotBlank)?.let { "固件编号 $it" },
+                        firmware.supplierCode.takeIf(String::isNotBlank)?.let { "供应商编号 $it" },
+                        firmware.firmwareModuleCode.ifBlank { firmware.moduleCode }.takeIf(String::isNotBlank)
+                            ?.let { "模块编号 $it" },
+                        firmware.firmwareAddress.takeIf(String::isNotBlank)?.let { "地址 $it" },
+                    )
+                    val label = listOf(firmware.label, firmware.currentVersion).filter(String::isNotBlank).joinToString(" · ")
+                    AppText(label, style = AppDesign.typography.itemTitle)
+                    AppText(identifiers.joinToString(" · "), style = AppDesign.typography.summary)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun OtaPrecheckCard(controller: OtaController, state: OtaState, onManualRequest: () -> Unit) {
+    val dimensions = AppDesign.dimensions
+    val readings = state.precheckSnapshot?.readings.orEmpty().associateBy { it.component }
+    AppSection(title = "固件预检与保存") {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(
+                horizontal = dimensions.itemHorizontalPadding,
+                vertical = dimensions.itemVerticalPadding,
+            ),
+            verticalArrangement = Arrangement.spacedBy(dimensions.compactSpacing),
+        ) {
+            if (controller.hasPrecheck) {
+                AppOutlinedButton(
+                    onClick = controller::runPrecheck,
+                    enabled = state.precheckReady && !state.otaActionRunning,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    AppText("蓝牙预检", style = AppDesign.typography.button)
+                }
+                listOfNotNull(
+                    state.precheckReadStatus ?: "请连接当前车辆并等待实时状态".takeUnless { state.precheckReady },
+                    state.precheckUploadStatus,
+                    state.precheckTaskStatus,
+                ).forEach { message -> AppText(message, style = AppDesign.typography.summary) }
+                OtaComponent.entries.filter { component ->
+                    component == OtaComponent.Controller || component == OtaComponent.Battery ||
+                        component == OtaComponent.Instrument || component in readings || component in state.versionOverrides
+                }.forEach { component ->
+                    val measured = readings[component]?.version
+                    val manual = state.versionOverrides[component]
+                    AppTextField(
+                        value = manual ?: measured.orEmpty(),
+                        onValueChange = { controller.editComponentVersion(component, it) },
+                        enabled = !state.manualUploadRunning,
+                        label = "${component.label}版本",
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    if (manual != null || measured == null) {
+                        AppText(
+                            if (manual != null) "手动值，仅本次运行 · BLE 实测 ${measured ?: "未读取"}"
+                            else "BLE 未读取",
+                            style = AppDesign.typography.summary,
+                        )
+                    }
+                }
+                AppOutlinedButton(
+                    onClick = onManualRequest,
+                    enabled = state.canCheck,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    AppText("手动上报", style = AppDesign.typography.button)
+                }
+            }
+            if (controller.hasArchive) {
+                AppOutlinedButton(
+                    onClick = controller::saveCurrentFirmware,
+                    enabled = !state.otaActionRunning &&
+                        (state.precheckSnapshot != null || state.packageInfo?.hasDownloadUrl == true),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    AppText(if (state.archiveRunning) "正在保存…" else "保存当前固件", style = AppDesign.typography.button)
+                }
+                state.snapshotArchiveStatus?.let { AppText("预检快照 · $it", style = AppDesign.typography.summary) }
+                state.firmwareArchiveStatus?.let { AppText("固件文件 · $it", style = AppDesign.typography.summary) }
+            }
+        }
+    }
 }
 
 /**

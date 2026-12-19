@@ -41,6 +41,7 @@ import top.ghhccghk.yadea.instrumentskin.AndroidInstrumentImageContext
 import top.ghhccghk.yadea.instrumentskin.AndroidInstrumentCatalogPackageTransport
 import top.ghhccghk.yadea.image.AndroidImageCacheContext
 import top.ghhccghk.yadea.ota.YadeaOtaGateway
+import top.ghhccghk.yadea.ota.OtaVersionOverrides
 import top.ghhccghk.yadea.ota.WifiOtaInstaller
 import top.ghhccghk.yadea.ui.MainScreen
 import top.ghhccghk.yadea.ui.MainScreenStartDestination
@@ -354,6 +355,7 @@ class MainActivity : ComponentActivity() {
             clientInfoProvider = clientInfoProvider,
             sessionTokenProvider = { appPreferences.readAuth().token },
         )
+        val otaArchiveStore = AndroidOtaArchiveStore(noBackupFilesDir)
         val otaGateway = YadeaOtaGateway(
             transport = httpTransport,
             profileProvider = { vehicleProfileSource.profile.value },
@@ -453,6 +455,8 @@ class MainActivity : ComponentActivity() {
                 carSettingCommandSink = carSettingCommandSink,
                 authGateway = authGateway,
                 otaGateway = otaGateway,
+                otaArchiveStore = otaArchiveStore,
+                otaVersionOverrides = otaVersionOverrides,
                 carSettingsGateway = carSettingsGateway,
                 p2pManager = p2pManager,
                 frameSourceFactory = frameSourceFactory,
@@ -551,6 +555,7 @@ class MainActivity : ComponentActivity() {
     }
 
     companion object {
+        private val otaVersionOverrides = OtaVersionOverrides()
         private const val STATE_DESTINATION_REQUEST_VERSION = "destination_request_version"
         const val EXTRA_START_DESTINATION = "top.ghhccghk.yadea.START_DESTINATION"
     }

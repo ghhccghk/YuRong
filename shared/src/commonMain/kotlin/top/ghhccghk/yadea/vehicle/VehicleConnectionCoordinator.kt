@@ -86,6 +86,7 @@ class VehicleConnectionCoordinator(
         state = ConnectState()
         gattEstablished = false
         discoveredServices = emptyList()
+        _deviceInfo.value = VehicleDeviceInfo()
         _failure.value = null
         onDebug("开始连接车辆：$name ($address)")
         connectJob = scope.launch {
@@ -100,6 +101,7 @@ class VehicleConnectionCoordinator(
         watchdogJob = null
         gattEstablished = false
         discoveredServices = emptyList()
+        _deviceInfo.value = VehicleDeviceInfo()
         adapter.stopScan()
         adapter.disconnect()
         state = ConnectState()

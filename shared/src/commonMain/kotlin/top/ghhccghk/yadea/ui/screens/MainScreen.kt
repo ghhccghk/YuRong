@@ -54,7 +54,11 @@ import top.ghhccghk.yadea.mirror.ScreenCaptureAuthorizer
 import top.ghhccghk.yadea.settings.AppPreferences
 import top.ghhccghk.yadea.settings.InMemoryPreferenceStore
 import top.ghhccghk.yadea.ota.OtaController
+import top.ghhccghk.yadea.ota.OtaArchiveStore
+import top.ghhccghk.yadea.ota.OtaBlePrecheck
 import top.ghhccghk.yadea.ota.OtaGateway
+import top.ghhccghk.yadea.ota.OtaVersionOverrides
+import top.ghhccghk.yadea.vehicle.VehicleDeviceInfo
 import top.ghhccghk.yadea.vehicle.EmptyVehicleStatusSource
 import top.ghhccghk.yadea.vehicle.EmptyVehicleProfileSource
 import top.ghhccghk.yadea.vehicle.TtpInfo
@@ -117,6 +121,8 @@ fun MainScreen(
     carSettingCommandSink: VehicleSettingCommandSink? = null,
     carSettingsGateway: CarSettingsGateway? = null,
     otaGateway: OtaGateway? = null,
+    otaArchiveStore: OtaArchiveStore? = null,
+    otaVersionOverrides: OtaVersionOverrides? = null,
     onOpenExternalUrl: ((String) -> Unit)? = null,
     onRefreshVehicleProfile: (() -> Unit)? = null,
     vehicleCloudThemeSource: VehicleCloudThemeSource? = null,
@@ -312,13 +318,36 @@ fun MainScreen(
     LaunchedEffect(vehicleProfile?.vin, vehicleProfile?.bikeModelId, customSoundController) {
         customSoundController?.onVehicleChanged()
     }
-    val otaController = remember(otaGateway) {
+    val versionOverrides = otaVersionOverrides ?: remember { OtaVersionOverrides() }
+    val otaPrecheck = remember(otaArchiveStore, bleAdapter, resolvedVehicleSource, viewModel) {
+        bleAdapter?.takeIf { otaArchiveStore != null }?.let { adapter ->
+            OtaBlePrecheck(
+                adapter = adapter,
+                source = resolvedVehicleSource,
+                deviceInfo = { viewModel.vehicleDeviceInfo ?: VehicleDeviceInfo() },
+                vehicleReady = { viewModel.bleState.value == BleConnectionState.Connected },
+            )
+        }
+    }
+    val otaController = remember(otaGateway, otaArchiveStore, otaPrecheck, versionOverrides, vehicleProfile?.vin) {
         OtaController(
             gateway = otaGateway,
             currentVersion = "—",
             scope = featureScope,
             timestampTextProvider = ::currentTimestampText,
+            vin = vehicleProfile?.vin.orEmpty(),
+            profileProvider = { resolvedProfileSource.profile.value },
+            precheck = otaPrecheck,
+            archiveStore = otaArchiveStore,
+            versionOverrides = versionOverrides,
         )
+    }
+    val otaBleState by viewModel.bleState.collectAsState()
+    LaunchedEffect(otaController, otaBleState, vehicleObservation?.vin, vehicleObservation?.origin) {
+        otaController.refreshPrecheckReady()
+    }
+    DisposableEffect(otaController) {
+        onDispose { otaController.dispose() }
     }
     val vehicleFaultController = remember(vehicleFaultGateway) {
         VehicleFaultController(vehicleFaultGateway, featureScope)
@@ -358,14 +387,12 @@ fun MainScreen(
     }
     DisposableEffect(
         authController,
-        otaController,
         vehicleControlController,
         vehicleFaultController,
         lostModeController,
     ) {
         onDispose {
             authController.dispose()
-            otaController.dispose()
             vehicleControlController.dispose()
             vehicleFaultController.dispose()
             lostModeController.dispose()

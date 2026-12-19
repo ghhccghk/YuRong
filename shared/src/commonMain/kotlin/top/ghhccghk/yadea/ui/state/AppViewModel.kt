@@ -132,6 +132,7 @@ class AppViewModel(
     private val _bleFailureMessage = MutableStateFlow<String?>(null)
     val bleFailureMessage: StateFlow<String?> = _bleFailureMessage.asStateFlow()
     private var vehicleConnection: VehicleConnectionCoordinator? = null
+    internal val vehicleDeviceInfo get() = vehicleConnection?.deviceInfo?.value
 
     private val _p2pDevices = MutableStateFlow<List<P2pDevice>>(emptyList())
     val p2pDevices: StateFlow<List<P2pDevice>> = _p2pDevices.asStateFlow()

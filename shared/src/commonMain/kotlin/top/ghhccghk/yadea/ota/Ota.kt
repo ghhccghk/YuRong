@@ -1,11 +1,17 @@
 package top.ghhccghk.yadea.ota
 
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import top.ghhccghk.yadea.auth.Crypto
+import top.ghhccghk.yadea.ble.BleConnectionState
+import top.ghhccghk.yadea.vehicle.VehicleProfile
 
 data class OtaPackage(
     val version: String,
@@ -23,6 +29,8 @@ data class OtaPackage(
     val firmwareCode: String = "",
     val strategyId: String = "",
     val behaviorId: String = "",
+    val downloadHash: String? = null,
+    val fromLatestVersion: Boolean = false,
 )
 
 data class OtaRecord(
@@ -49,6 +57,10 @@ data class OtaFirmwareVersion(
     val firmwareCode: String = "",
     /** `true` 表示该条目只是车辆已安装版本，不代表存在可升级目标。 */
     val installedOnly: Boolean = false,
+    val firmwareModuleCode: String = "",
+    val moduleCode: String = "",
+    val firmwareAddress: String = "",
+    val supplierCode: String = "",
 ) {
     val label: String
         get() = firmwareName.ifBlank { typeName }.ifBlank {
@@ -180,7 +192,25 @@ data class OtaState(
     val cloudUpgradeStatus: OtaCloudUpgradeStatus? = null,
     val cloudStatusLoading: Boolean = false,
     val cloudStatusError: String? = null,
+    val precheckReady: Boolean = false,
+    val precheckRunning: Boolean = false,
+    val precheckSnapshot: OtaPrecheckSnapshot? = null,
+    val precheckReadStatus: String? = null,
+    val precheckUploadStatus: String? = null,
+    val precheckTaskStatus: String? = null,
+    val versionOverrides: Map<OtaComponent, String> = emptyMap(),
+    val archiveRunning: Boolean = false,
+    val snapshotArchiveStatus: String? = null,
+    val firmwareArchiveStatus: String? = null,
+    val manualUploadRunning: Boolean = false,
+    val manualUploadStatus: String? = null,
+    val installedFirmware: List<OtaFirmwareVersion> = emptyList(),
 ) {
+    internal val cloudFirmwareForPrefill: List<OtaFirmwareVersion>
+        get() = installedFirmware.ifEmpty { firmwareVersions }
+
+    val otaActionRunning: Boolean get() = busy || precheckRunning || archiveRunning || manualUploadRunning
+
     val busy: Boolean
         get() = stage == OtaStage.Checking ||
             stage == OtaStage.Downloading ||
@@ -188,10 +218,11 @@ data class OtaState(
             stage == OtaStage.Installing
 
     val canCheck: Boolean
-        get() = stage != OtaStage.Unavailable && !busy
+        get() = stage != OtaStage.Unavailable && !otaActionRunning
 
     val canInstall: Boolean
-        get() = stage == OtaStage.Available || stage == OtaStage.Failed || stage == OtaStage.Cancelled
+        get() = !otaActionRunning && packageInfo != null &&
+            (stage == OtaStage.Available || stage == OtaStage.Failed || stage == OtaStage.Cancelled)
 
     val canCancel: Boolean
         get() = stage == OtaStage.Downloading || stage == OtaStage.Verifying || stage == OtaStage.Installing
@@ -340,6 +371,13 @@ interface OtaGateway {
     suspend fun acknowledgeCloudUpgrade(behaviorId: String): Boolean = false
     /** 升级结束后上报固件信息，失败不影响本地升级结果。 */
     suspend fun uploadFirmwareInfo(packageInfo: OtaPackage, success: Boolean): Boolean = false
+
+    suspend fun uploadPrecheck(snapshot: OtaPrecheckSnapshot): OtaPrecheckUploadResult =
+        OtaPrecheckUploadResult.Skipped
+
+    suspend fun queryPrecheckTasks(vin: String): OtaPrecheckTaskResult? = null
+
+    suspend fun downloadForArchive(packageInfo: OtaPackage): ByteArray? = null
     /** 写入升级记录，失败不影响本地升级结果。 */
     suspend fun addUpgradeLog(entry: OtaUpgradeLogEntry): Boolean = false
     /** OTA 升级记录，原接口为 `upgradeLog/queryUpgradeLogByVin/V3`。 */
@@ -351,12 +389,18 @@ class OtaController(
     currentVersion: String,
     private val scope: CoroutineScope,
     private val timestampTextProvider: () -> String = { "" },
+    private val vin: String = "",
+    private val profileProvider: () -> VehicleProfile? = { null },
+    private val precheck: OtaBlePrecheck? = null,
+    private val archiveStore: OtaArchiveStore? = null,
+    private val versionOverrides: OtaVersionOverrides = OtaVersionOverrides(),
 ) {
     private val _state = MutableStateFlow(
         OtaState(
             currentVersion = currentVersion.ifBlank { "—" },
             stage = if (gateway == null) OtaStage.Unavailable else OtaStage.Idle,
             message = if (gateway == null) "OTA 服务未接入" else null,
+            versionOverrides = versionOverrides.read(vin),
         ),
     )
     val state: StateFlow<OtaState> = _state.asStateFlow()
@@ -365,6 +409,187 @@ class OtaController(
     private var recordsJob: Job? = null
     private var cloudJob: Job? = null
     private var cloudPollJob: Job? = null
+    private var precheckJob: Job? = null
+    private var archiveJob: Job? = null
+    private var manualUploadJob: Job? = null
+    private val connectionJob = precheck?.let { reader ->
+        scope.launch {
+            reader.connectionState.collect { connection ->
+                if (connection != BleConnectionState.Ready) cancelPrecheck()
+            }
+        }
+    }
+
+    val hasPrecheck get() = precheck != null
+    val hasArchive get() = archiveStore != null
+
+    fun refreshPrecheckReady() {
+        val ready = profileProvider()?.vin == vin && precheck?.isReady(vin) == true
+        if (!ready) cancelPrecheck()
+        _state.value = _state.value.copy(precheckReady = ready)
+    }
+
+    private fun cancelPrecheck() {
+        if (!_state.value.precheckRunning) return
+        precheckJob?.cancel()
+        _state.value = _state.value.copy(
+            precheckRunning = false,
+            precheckReady = false,
+            precheckReadStatus = "蓝牙会话已结束",
+            precheckTaskStatus = "预检已中止",
+        )
+    }
+
+    fun editComponentVersion(component: OtaComponent, version: String) {
+        if (vin.isBlank() || profileProvider()?.vin != vin) return
+        _state.value = _state.value.copy(versionOverrides = versionOverrides.update(vin, component, version))
+    }
+
+    internal fun clearManualUploadStatus() {
+        if (!_state.value.manualUploadRunning) _state.value = _state.value.copy(manualUploadStatus = null)
+    }
+
+    internal fun uploadManualVersion(component: OtaComponent, version: String) {
+        val current = _state.value
+        if (current.otaActionRunning) return
+        val gateway = gateway ?: return
+        val profile = profileProvider()?.takeIf { vin.isNotBlank() && it.vin == vin } ?: return
+        val snapshot = current.precheckSnapshot?.takeIf { it.vin == vin && it.modelNo == profile.modelNo }
+            ?: return
+        val reading = snapshot.readings.firstOrNull {
+            it.component == component && it.canUploadVersion(snapshot.usesStaticInfo)
+        } ?: return
+        val enteredVersion = version.trim()
+        if (enteredVersion.isBlank()) return
+
+        val payload = snapshot.copy(readings = listOf(reading.copy(version = enteredVersion)))
+        editComponentVersion(component, enteredVersion)
+        _state.value = _state.value.copy(manualUploadRunning = true, manualUploadStatus = null)
+        manualUploadJob = scope.launch {
+            try {
+                val activeProfile = profileProvider()
+                if (activeProfile?.vin != payload.vin || activeProfile.modelNo != payload.modelNo) return@launch
+                val result = otaAttempt { gateway.uploadPrecheck(payload) } ?: OtaPrecheckUploadResult.Failed
+                _state.value = _state.value.copy(manualUploadStatus = when (result) {
+                    OtaPrecheckUploadResult.Accepted -> "云端已接受${component.label}版本 $enteredVersion"
+                    OtaPrecheckUploadResult.Failed -> "未收到云端的上报成功确认"
+                    OtaPrecheckUploadResult.Skipped -> "缺少可上报的部件资料"
+                })
+            } finally {
+                _state.value = _state.value.copy(manualUploadRunning = false)
+            }
+        }
+    }
+
+    fun runPrecheck() {
+        val gateway = gateway ?: return
+        val reader = precheck ?: return
+        val profile = profileProvider()?.takeIf { it.vin == vin } ?: return
+        if (_state.value.otaActionRunning || precheckJob?.isActive == true || !reader.isReady(vin)) return
+        _state.value = _state.value.copy(
+            precheckRunning = true,
+            precheckReadStatus = "正在读取实测部件信息…",
+            precheckUploadStatus = null,
+            precheckTaskStatus = null,
+        )
+        precheckJob = scope.launch {
+            try {
+                val snapshot = otaAttempt { reader.read(profile, timestampTextProvider()) }
+                if (!reader.isReady(vin) || profileProvider()?.vin != vin) return@launch cancelPrecheck()
+                if (snapshot == null) {
+                    _state.value = _state.value.copy(precheckReadStatus = "蓝牙预检读取失败")
+                    return@launch
+                }
+                _state.value = _state.value.copy(
+                    precheckSnapshot = snapshot,
+                    precheckReadStatus = snapshot.staticInfoStatus,
+                    precheckUploadStatus = "正在上报实测信息…",
+                )
+                val upload = otaAttempt { gateway.uploadPrecheck(snapshot) } ?: OtaPrecheckUploadResult.Failed
+                if (!reader.isReady(vin) || profileProvider()?.vin != vin) return@launch cancelPrecheck()
+                _state.value = _state.value.copy(
+                    precheckUploadStatus = upload.label,
+                    precheckTaskStatus = "正在重查云端任务…",
+                )
+                val tasks = otaAttempt { gateway.queryPrecheckTasks(vin) }
+                if (!reader.isReady(vin) || profileProvider()?.vin != vin) return@launch cancelPrecheck()
+                if (tasks != null) applyPrecheckPackages(tasks.packages)
+                _state.value = _state.value.copy(
+                    installedFirmware = tasks?.firmwareVersions?.takeIf { it.isNotEmpty() } ?: _state.value.installedFirmware,
+                    precheckTaskStatus = when {
+                        tasks == null -> "云端任务查询失败"
+                        tasks.packages.any { it.hasDownloadUrl } -> "云端返回了可下载固件"
+                        tasks.hasTask -> "有云端任务，但没有可用下载地址"
+                        else -> "当前没有云端升级任务"
+                    },
+                )
+            } finally {
+                _state.value = _state.value.copy(precheckRunning = false)
+            }
+        }
+    }
+
+    private fun applyPrecheckPackages(taskPackages: List<OtaPackage>) {
+        val current = _state.value
+        val packages = taskPackages + current.packages.filter { it.fromLatestVersion }
+        val selected = packages.firstOrNull { it == current.packageInfo }
+            ?: packages.firstOrNull { it.method == current.selectedMethod && it.hasDownloadUrl }
+            ?: packages.firstOrNull { it.hasDownloadUrl }
+            ?: packages.firstOrNull { it.method == current.selectedMethod }
+            ?: packages.firstOrNull()
+        _state.value = current.copy(
+            packages = packages,
+            packageInfo = selected,
+            selectedMethod = selected?.method ?: current.selectedMethod,
+            stage = if (selected == null) OtaStage.Idle else OtaStage.Available,
+            message = null,
+            progress = 0f,
+        )
+    }
+
+    fun saveCurrentFirmware() {
+        val store = archiveStore ?: return
+        val gateway = gateway ?: return
+        val current = _state.value
+        if (current.otaActionRunning || vin.isBlank() || profileProvider()?.vin != vin) return
+        val snapshot = current.precheckSnapshot?.takeIf { it.vin == vin }
+        val pkg = current.packageInfo
+        if (snapshot == null && pkg?.hasDownloadUrl != true) return
+        _state.value = current.copy(archiveRunning = true, snapshotArchiveStatus = null, firmwareArchiveStatus = null)
+        archiveJob = scope.launch {
+            try {
+                val snapshotStatus = if (snapshot == null) {
+                    "没有蓝牙预检快照"
+                } else {
+                    val saved = otaAttempt { store.write(vin, "json", snapshot.toJson().encodeToByteArray()) }
+                    if (saved == null) "快照写入失败" else "已保存 $saved"
+                }
+                _state.value = _state.value.copy(snapshotArchiveStatus = snapshotStatus)
+                if (profileProvider()?.vin != vin) return@launch
+                val firmwareStatus = if (pkg?.hasDownloadUrl == true) {
+                    archiveFirmware(gateway, store, pkg)
+                } else {
+                    "当前固件没有可用下载地址"
+                }
+                _state.value = _state.value.copy(firmwareArchiveStatus = firmwareStatus)
+            } finally {
+                _state.value = _state.value.copy(archiveRunning = false)
+            }
+        }
+    }
+
+    private suspend fun archiveFirmware(gateway: OtaGateway, store: OtaArchiveStore, pkg: OtaPackage): String {
+        val hash = pkg.downloadHash?.trim()?.takeIf { it.isNotEmpty() }
+        if (hash != null && !MD5_TEXT.matches(hash)) return "固件哈希格式无效"
+        val bytes = otaAttempt { gateway.downloadForArchive(pkg) } ?: return "固件下载失败"
+        if (bytes.isEmpty() || bytes.size > MAX_ARCHIVE_BYTES) return "固件文件大小无效"
+        if (hash != null && !withContext(Dispatchers.Default) { Crypto.md5Hex(bytes).equals(hash, true) }) {
+            return "固件 MD5 校验失败"
+        }
+        if (profileProvider()?.vin != vin) return "已切换车辆"
+        val saved = otaAttempt { store.write(vin, "bin", bytes) } ?: return "固件写入失败"
+        return if (hash == null) "已保存 $saved（未校验）" else "已保存 $saved（MD5 已校验）"
+    }
 
     fun updateCurrentVersion(version: String) {
         if (_state.value.firmwareVersions.any { it.currentVersion.isNotBlank() }) return
@@ -373,7 +598,7 @@ class OtaController(
 
     fun checkForUpdate() {
         val gateway = gateway ?: return
-        if (job?.isActive == true) return
+        if (job?.isActive == true || _state.value.otaActionRunning) return
         job = scope.launch {
             _state.value = OtaFlow.reduce(_state.value, OtaEvent.CheckStarted)
             val result = runCatching { gateway.checkForUpdates(_state.value.currentVersion) }
@@ -393,6 +618,7 @@ class OtaController(
     }
 
     fun selectMethod(method: OtaMethod) {
+        if (_state.value.otaActionRunning) return
         val selected = _state.value.packages.firstOrNull { it.method == method }
         _state.value = _state.value.copy(
             selectedMethod = method,
@@ -404,7 +630,7 @@ class OtaController(
     }
 
     fun selectPackage(packageInfo: OtaPackage) {
-        if (_state.value.busy) return
+        if (_state.value.otaActionRunning) return
         _state.value = _state.value.copy(
             packageInfo = packageInfo,
             selectedMethod = packageInfo.method,
@@ -423,15 +649,21 @@ class OtaController(
         val gateway = gateway ?: return
         if (cloudJob?.isActive == true) return
         cloudJob = scope.launch {
+            val requestedProfile = profileProvider()
             _state.value = _state.value.copy(
                 cloudStatusLoading = true,
                 cloudStatusError = null,
             )
             val versions = runCatching { gateway.queryFirmwareVersions() }
             versions.onSuccess {
-                _state.value = OtaFlow.reduce(
-                    _state.value,
-                    OtaEvent.FirmwareVersionsLoaded(it),
+                val activeProfile = profileProvider()
+                if (requestedProfile?.vin != activeProfile?.vin || requestedProfile?.modelNo != activeProfile?.modelNo) {
+                    return@onSuccess
+                }
+                val installed = it.filter(OtaFirmwareVersion::installedOnly)
+                val current = _state.value
+                _state.value = OtaFlow.reduce(current, OtaEvent.FirmwareVersionsLoaded(it)).copy(
+                    installedFirmware = installed.ifEmpty { current.installedFirmware },
                 )
             }
             val cloud = runCatching { gateway.queryCloudUpgradeStatus() }
@@ -543,7 +775,7 @@ class OtaController(
     fun install() {
         val gateway = gateway ?: return
         val pkg = _state.value.packageInfo ?: return
-        if (job?.isActive == true) return
+        if (job?.isActive == true || !_state.value.canInstall) return
         job = scope.launch {
             when (pkg.method) {
                 OtaMethod.Iot -> {
@@ -642,6 +874,10 @@ class OtaController(
     }
 
     fun dispose() {
+        connectionJob?.cancel()
+        precheckJob?.cancel()
+        archiveJob?.cancel()
+        manualUploadJob?.cancel()
         job?.cancel()
         job = null
         recordsJob?.cancel()
@@ -653,12 +889,18 @@ class OtaController(
     }
 
     private companion object {
+        const val MAX_ARCHIVE_BYTES = 64 * 1024 * 1024
+        val MD5_TEXT = Regex("[0-9a-fA-F]{32}")
         const val RECORD_PAGE_SIZE = 50
         // 原 OtaPollingSource：立即查一次，间隔约 60 秒，整轮窗口约 1 分钟。
         const val CLOUD_STATUS_POLL_MS = 60_000L
         const val CLOUD_STATUS_POLL_ATTEMPTS = 2
     }
 }
+
+internal val OtaPackage.hasDownloadUrl: Boolean
+    get() = downloadUrl.startsWith("https://", ignoreCase = true) ||
+        downloadUrl.startsWith("http://", ignoreCase = true)
 
 private fun firmwareVersionSummary(versions: List<OtaFirmwareVersion>): String =
     versions
